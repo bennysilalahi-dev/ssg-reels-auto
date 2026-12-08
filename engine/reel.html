@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Poppins;font-weight:700;src:url(fonts/Poppins-Bold.ttf)}
+@font-face{font-family:Poppins;font-weight:500;src:url(fonts/Poppins-Medium.ttf)}
+html,body{margin:0;background:#000}
+#out{display:block}
+</style></head>
+<body><canvas id="out" width="1080" height="1920"></canvas>
+<script type="module">
+import * as THREE from './node_modules/three/build/three.module.js';
+
+await document.fonts.load('700 40px Poppins'); await document.fonts.load('500 40px Poppins');
+const W = 1080, H = 1920, FPS = 30, DUR = 60, NF = DUR * FPS;
+const OFFY = 40;                       // shifts the pitch up so captions sit on grass
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, s) => a + (b - a) * s;
+const ease = s => { s = clamp(s, 0, 1); return s * s * (3 - 2 * s); };
+const easeOut = s => 1 - Math.pow(1 - clamp(s, 0, 1), 3);
+const easeBack = s => { s = clamp(s, 0, 1); const c = 1.9; return 1 + (c + 1) * Math.pow(s - 1, 3) + c * Math.pow(s - 1, 2); };
+const env = (t, a, b, f = 0.3) => (t < a || t > b) ? 0 : ease(Math.min(1, (t - a) / f, (b - t) / f));
+const norm = (x, z) => { const d = Math.hypot(x, z) || 1; return [x / d, z / d]; };
+const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// ================= COLOURS =================
+const C = {
+  orange: '#ff9a3c',
+  red: '#ff4d4d', blue: '#4aa3ff', yellow: '#ffd23f', green: '#5be37d', white: '#ffffff',
+};
+
+// ================= DRILL (loaded from drills/<id>.js) =================
+const DRILL = new URLSearchParams(location.search).get('drill') || 'counter-attack-3v1-3v3';
+const D = (await import(`./drills/${DRILL}.js`)).default({ lerp, ease, easeOut, env, clamp, norm });
+const { SNAP, KF, PASSES, CAM, TEAM, PIDS } = D;
+const CUTS = D.CUTS || [], OVR = D.OVR || {}, ATT = D.ATT || [], BLU = D.BLU || [], FIELD = D.FIELD || PIDS;
+const CNT = D.counter || null; // { t0, t1, n, show: [a, b] }
+// ================= PATH SAMPLING =================
+function samplePath(kf, t) {
+  if (t <= kf[0][0]) return [kf[0][1], kf[0][2]];
+  const n = kf.length;
+  if (t >= kf[n - 1][0]) return [kf[n - 1][1], kf[n - 1][2]];
+  let i = 0; while (kf[i + 1][0] <= t) i++;
+  const a = kf[i], b = kf[i + 1];
+  if (b[3] === 'J') return [a[1], a[2]];
+  const dt = b[0] - a[0], s = (t - a[0]) / dt;
+  const tan = (k, axis) => {
+    const p = kf[k - 1], q = kf[k + 1];
+    if (!p || !q || kf[k][3] === 'J' || q[3] === 'J') return 0;
+    return (q[axis] - p[axis]) / (q[0] - p[0]);
+  };
+  const out = [];
+  for (const ax of [1, 2]) {
+    const len = Math.abs(b[ax] - a[ax]);
+    let m0 = tan(i, ax) * dt, m1 = tan(i + 1, ax) * dt;
+    const lim = 2 * len; m0 = clamp(m0, -lim, lim); m1 = clamp(m1, -lim, lim);
+    const s2 = s * s, s3 = s2 * s;
+    out.push((2*s3 - 3*s2 + 1) * a[ax] + (s3 - 2*s2 + s) * m0 + (-2*s3 + 3*s2) * b[ax] + (s3 - s2) * m1);
+  }
+  return out;
+}
+const isCut = f => { const t = f / FPS, t0 = (f - 1) / FPS; return PASSES.some(p => p.cut && p.t > t0 && p.t <= t); };
+
+// ================= PRECOMPUTE =================
+const POS = {}, SPD = {}, YAW = {}, PH = {};
+const posAt = (id, t) => KF[id] ? samplePath(KF[id], t) : [0, 0];
+const HO = 0.62; // ball offset in front of the player
+function resolvePasses() {
+  let holder = 'R1';
+  for (const p of PASSES) {
+    if (p.cut) { p.from = null; p.tA = p.t; holder = p.to; continue; }
+    p.from = holder;
+    const pa = posAt(p.from, p.t);
+    if (p.shot) { const pb = p.shot; const d = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]); const [ux, uz] = norm(pb[0] - pa[0], pb[1] - pa[1]); p.a = [pa[0] + ux * HO, pa[1] + uz * HO]; p.b = [pb[0], pb[1]]; p.by = pb[2]; p.dist = d; p.tA = p.t + d / (p.speed || 22); holder = null; continue; }
+    let dur = 0.5;
+    const tgt = tt => p.at && !KF[p.to] ? p.at : posAt(p.to, tt);
+    for (let k = 0; k < 3; k++) { const pb = tgt(p.t + dur); dur = Math.max(p.min ?? 0.4, Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) / 15); }
+    p.tA = p.t + dur;
+    const pb = tgt(p.tA);
+    const d = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) || 1, ux = (pb[0] - pa[0]) / d, uz = (pb[1] - pa[1]) / d;
+    p.a = [pa[0] + ux * HO, pa[1] + uz * HO];
+    p.b = [pb[0] - ux * HO, pb[1] - uz * HO];
+    p.dist = d;
+    holder = p.to;
+  }
+}
+resolvePasses();
+// ---- pressing AI (unused here)
+if (BLU.length) {
+  const bp = { B1: [-3, 2], B2: [1, -1], B3: [2, 3] }, bv = { B1: [0, 0], B2: [0, 0], B3: [0, 0] };
+  for (const id of BLU) KF[id] = [];
+  const cutF = f => PASSES.some(p => p.cut && p.t > (f - 1) / FPS && p.t <= f / FPS);
+  for (let f = 0; f <= NF; f++) {
+    const t = f / FPS;
+    let h = 'R1', fl = null;
+    for (const p of PASSES) { if (p.t > t) break; if (p.cut || t >= p.tA) { h = p.to; fl = null; } else { fl = p; h = null; } }
+    let focus;
+    if (fl) { const s = (t - fl.t) / (fl.tA - fl.t); focus = [lerp(fl.a[0], fl.b[0], 0.35 + 0.65 * s), lerp(fl.a[1], fl.b[1], 0.35 + 0.65 * s)]; }
+    else focus = BLU.includes(h) ? bp[h] : posAt(h, t);
+    const G = 12.5 - 0.8;
+    const tgt = {};
+    if (!BLU.includes(h)) {
+      const opts = ATT.filter(id => id !== h).map(id => ({ id, p: posAt(id, t) })).sort((a, b) => Math.hypot(a.p[0] - focus[0], a.p[1] - focus[1]) - Math.hypot(b.p[0] - focus[0], b.p[1] - focus[1]));
+      const c = norm(-focus[0], -focus[1]);
+      const press = [focus[0] + c[0] * 1.6, focus[1] + c[1] * 1.6];
+      const covers = opts.slice(0, 2).map(o => { const m = [lerp(focus[0], o.p[0], 0.55), lerp(focus[1], o.p[1], 0.55)]; const u = norm(o.p[0] - focus[0], o.p[1] - focus[1]); return [m[0] - u[1] * 1.3, m[1] + u[0] * 1.3]; });
+      // greedy assignment: closest blue presses
+      const order = BLU.slice().sort((a, b) => Math.hypot(bp[a][0] - press[0], bp[a][1] - press[1]) - Math.hypot(bp[b][0] - press[0], bp[b][1] - press[1]));
+      tgt[order[0]] = press;
+      const rest = order.slice(1);
+      const d00 = Math.hypot(bp[rest[0]][0] - covers[0][0], bp[rest[0]][1] - covers[0][1]) + Math.hypot(bp[rest[1]][0] - covers[1][0], bp[rest[1]][1] - covers[1][1]);
+      const d01 = Math.hypot(bp[rest[0]][0] - covers[1][0], bp[rest[0]][1] - covers[1][1]) + Math.hypot(bp[rest[1]][0] - covers[0][0], bp[rest[1]][1] - covers[0][1]);
+      if (d00 <= d01) { tgt[rest[0]] = covers[0]; tgt[rest[1]] = covers[1]; } else { tgt[rest[0]] = covers[1]; tgt[rest[1]] = covers[0]; }
+    } else for (const id of BLU) tgt[id] = id === h ? bp[id] : [bp[id][0] * 0.9 + 2, bp[id][1] * 0.9];
+    for (const id of BLU) {
+      let [tx, tz] = tgt[id]; tx = clamp(tx, -G, G); tz = clamp(tz, -G, G);
+      let hard = 0;
+      const o = OVR[id];
+      if (o && t >= o[0][0] && t <= o[o.length - 1][0]) { const q = samplePath(o, t); hard = ease((t - o[0][0]) / 0.35); tx = lerp(tx, q[0], hard); tz = lerp(tz, q[1], hard); }
+      if (f === 0 || cutF(f)) { bp[id] = [tx, tz]; bv[id] = [0, 0]; }
+      else {
+        const dx = tx - bp[id][0], dz = tz - bp[id][1], dd = Math.hypot(dx, dz);
+        const sp = Math.min(6.4, dd * 1.9), want = dd > 1e-6 ? [dx / dd * sp, dz / dd * sp] : [0, 0];
+        bv[id] = [bv[id][0] + (want[0] - bv[id][0]) * 0.1, bv[id][1] + (want[1] - bv[id][1]) * 0.1];
+        let np = [bp[id][0] + bv[id][0] / FPS, bp[id][1] + bv[id][1] / FPS];
+        if (hard > 0) { np = [lerp(np[0], tx, hard), lerp(np[1], tz, hard)]; bv[id] = [(np[0] - bp[id][0]) * FPS, (np[1] - bp[id][1]) * FPS]; }
+        bp[id] = np;
+      }
+      const jumpHere = cutF(f) && f > 0;
+      if (jumpHere) KF[id].push([t, bp[id][0], bp[id][1], 'J']); else KF[id].push([t, bp[id][0], bp[id][1]]);
+    }
+  }
+}
+for (const id of PIDS) { POS[id] = []; SPD[id] = []; YAW[id] = []; PH[id] = []; for (let f = 0; f <= NF; f++) POS[id].push(posAt(id, f / FPS)); }
+
+function ballState(t) {
+  let h = 'A', fl = null, rest = null;
+  for (const p of PASSES) {
+    if (p.t > t) break;
+    if (p.cut || t >= p.tA) { h = p.to; fl = null; rest = p.shot ? p.b : null; }
+    else { fl = p; h = null; rest = null; }
+  }
+  return { h, fl, rest };
+}
+const BALLAPPROX = [];
+for (let f = 0; f <= NF; f++) {
+  const t = f / FPS, bs = ballState(t);
+  if (bs.fl) { const p = bs.fl, s = (t - p.t) / (p.tA - p.t); BALLAPPROX.push([lerp(p.a[0], p.b[0], s), lerp(p.a[1], p.b[1], s)]); }
+  else if (bs.rest) BALLAPPROX.push(bs.rest);
+  else BALLAPPROX.push(POS[bs.h][f]);
+}
+function nextPassFrom(id, t) { for (const p of PASSES) if (p.t >= t && !p.cut && p.from === id) return p; return null; }
+for (const id of PIDS) {
+  let yaw = 0, ph = Math.random() * 0;
+  for (let f = 0; f <= NF; f++) {
+    const t = f / FPS, [x, z] = POS[id][f];
+    let sp = 0, vx = 0, vz = 0;
+    if (f > 0 && !isCut(f)) { vx = (x - POS[id][f - 1][0]) * FPS; vz = (z - POS[id][f - 1][1]) * FPS; sp = Math.hypot(vx, vz); }
+    sp = Math.min(sp, 9);
+    SPD[id].push(sp);
+    ph += sp / FPS * (2 * Math.PI / (0.95 + 0.13 * sp));
+    PH[id].push(ph);
+    // facing
+    const bs = ballState(t), [bx, bz] = BALLAPPROX[f];
+    let ty;
+    if (TEAM[id] === 'staff') ty = Math.atan2(-x, -z);
+    else if (bs.h === id) {
+      const np = nextPassFrom(id, t);
+      if (np && np.t - t < 1.0) { const q = np.shot ? np.shot : posAt(np.to, np.t); ty = Math.atan2(q[0] - x, q[1] - z); }
+      else if (sp > 1.5) ty = Math.atan2(vx, vz);
+      else ty = Math.atan2(-x, -z);
+    } else {
+      ty = Math.atan2(bx - x, bz - z);
+      if (sp > 3) { const vy = Math.atan2(vx, vz); ty = ty + angDiff(vy, ty) * clamp((sp - 3) / 2, 0, 1) * 0.85; }
+    }
+    const fo = D.facing ? D.facing(id, t, x, z) : null; if (fo != null) ty = fo;
+    if (f === 0 || isCut(f)) yaw = ty; else yaw += angDiff(ty, yaw) * 0.14;
+    YAW[id].push(yaw);
+  }
+}
+const AMP = {}, YR = {};
+for (const id of PIDS) {
+  AMP[id] = []; YR[id] = []; let a = 0, yr = 0;
+  for (let f = 0; f <= NF; f++) {
+    a += (clamp(SPD[id][f] / 5.2, 0, 1) - a) * 0.18; AMP[id].push(a);
+    const r = (f && !isCut(f)) ? angDiff(YAW[id][f], YAW[id][f - 1]) * FPS : 0; yr += (r - yr) * 0.2; YR[id].push(yr);
+  }
+}
+const BALL = [];
+for (let f = 0; f <= NF; f++) {
+  const t = f / FPS, bs = ballState(t);
+  if (bs.fl) {
+    const p = bs.fl, s = (t - p.t) / (p.tA - p.t);
+    const h = p.shot ? lerp(0.16, p.by, s) - 0.16 + Math.sin(Math.PI * s) * 0.4 : (p.dist > 13 ? Math.sin(Math.PI * s) * (p.dist - 12) * 0.12 : 0);
+    BALL.push([lerp(p.a[0], p.b[0], s), 0.16 + h, lerp(p.a[1], p.b[1], s)]);
+  } else if (bs.rest) { BALL.push([bs.rest[0], 0.16, bs.rest[1]]);
+  } else {
+    const [x, z] = POS[bs.h][f], y = YAW[bs.h][f];
+    BALL.push([x + Math.sin(y) * HO, 0.16, z + Math.cos(y) * HO]);
+  }
+}
+
+
+// ================= THREE SETUP =================
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#04060a');
+
+const camera = new THREE.PerspectiveCamera(40, W / H, 0.5, 400);
+camera.setViewOffset(W, H, 0, OFFY, W, H);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x4a7a40, 1.35));
+const spot = new THREE.SpotLight(0xfff8ee, 0, 150, 0.6, 1.0, 1.6); spot.position.set(0, 55, 18); scene.add(spot, spot.target);
+const sun = new THREE.DirectionalLight(0xfff6e8, 1.9);
+sun.position.set(-22, 40, 18); sun.target.position.set(0, 0, 0);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 5, far: 120 });
+sun.shadow.bias = -0.0005; sun.shadow.radius = 2;
+scene.add(sun, sun.target);
+
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
+function canvasTex(cv) { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = maxAniso; return t; }
+
+// ---- pitch
+{
+  const N = 4096, E = 60, S = N / (2 * E);
+  const cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const g = cv.getContext('2d');
+  const px = x => (x + E) * S;
+  const band = 5.5;
+  for (let i = 0; i * band < 2 * E; i++) { g.fillStyle = i % 2 ? '#5cbd4d' : '#53b044'; g.fillRect(0, i * band * S, N, band * S + 1); }
+  g.strokeStyle = 'rgba(255,255,255,0.13)'; g.lineWidth = 3;
+  for (let v = -E; v <= E; v += band) { g.beginPath(); g.moveTo(px(v), 0); g.lineTo(px(v), N); g.stroke(); g.beginPath(); g.moveTo(0, px(v)); g.lineTo(N, px(v)); g.stroke(); }
+  g.strokeStyle = 'rgba(255,255,255,0.92)'; g.lineWidth = 0.13 * S;
+  const L = (x1, z1, x2, z2) => { g.beginPath(); g.moveTo(px(x1), px(z1)); g.lineTo(px(x2), px(z2)); g.stroke(); };
+  const PT = D.pitch || { lines: 'none' };
+  if (PT.lines === 'ssg') {
+    const hw = PT.w / 2, hl = PT.l / 2, bw = Math.min(8, hw - 2), bd = Math.min(6, hl / 3);
+    L(-hw, -hl, hw, -hl); L(-hw, hl, hw, hl); L(-hw, -hl, -hw, hl); L(hw, -hl, hw, hl); L(-hw, 0, hw, 0);
+    g.beginPath(); g.arc(px(0), px(0), 4 * S, 0, Math.PI * 2); g.stroke();
+    for (const sz of [-1, 1]) { const gz = hl * sz; L(-bw, gz, -bw, gz - bd * sz); L(bw, gz, bw, gz - bd * sz); L(-bw, gz - bd * sz, bw, gz - bd * sz);
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(px(0), px(gz - (bd + 2) * sz), 0.2 * S, 0, 7); g.fill(); }
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(px(0), px(0), 0.22 * S, 0, 7); g.fill();
+  }
+  const tex = canvasTex(cv);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(2 * E, 2 * E), new THREE.MeshLambertMaterial({ map: tex }));
+  m.rotation.x = -Math.PI / 2; m.receiveShadow = true; scene.add(m);
+  const far = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshLambertMaterial({ color: '#4fa641' }));
+  far.rotation.x = -Math.PI / 2; far.position.y = -0.02; scene.add(far);
+}
+// ---- goals at both ends of an 'ssg' pitch
+for (const sz of ((D.pitch && D.pitch.goals) ? [-1, 1] : [])) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
+  const gz = (D.pitch.l / 2) * sz, hw = D.pitch.goalHalfWidth || 3.66, gh = D.pitch.goalHeight || 2.44, dp = 1.8 * sz;
+  for (const sx of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, gh, 10), mat); p.position.set(sx * hw, gh / 2, gz); p.castShadow = true; scene.add(p); }
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2 * hw, 10), mat); bar.rotation.z = Math.PI / 2; bar.position.set(0, gh, gz); bar.castShadow = true; scene.add(bar);
+  const nc = document.createElement('canvas'); nc.width = nc.height = 256; const ng = nc.getContext('2d');
+  ng.strokeStyle = 'rgba(255,255,255,0.6)'; ng.lineWidth = 2; for (let i = 0; i <= 256; i += 16) { ng.beginPath(); ng.moveTo(i, 0); ng.lineTo(i, 256); ng.stroke(); ng.beginPath(); ng.moveTo(0, i); ng.lineTo(256, i); ng.stroke(); }
+  const nm = new THREE.MeshBasicMaterial({ map: canvasTex(nc), transparent: true, side: THREE.DoubleSide, depthWrite: false });
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(2 * hw, gh), nm); back.position.set(0, gh / 2, gz + dp); scene.add(back);
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(2 * hw, 1.8), nm); top.rotation.x = -Math.PI / 2; top.position.set(0, gh, gz + dp / 2); scene.add(top);
+  for (const sx of [-1, 1]) { const sd = new THREE.Mesh(new THREE.PlaneGeometry(1.8, gh), nm); sd.rotation.y = Math.PI / 2; sd.position.set(sx * hw, gh / 2, gz + dp / 2); scene.add(sd); }
+}
+// ---- night stadium: perimeter wall, ad boards and stands on all sides
+{
+  const rnd = rng(21);
+  // crowd texture: seated people (heads + shirts) on dark tiers
+  const sc = document.createElement('canvas'); sc.width = 2048; sc.height = 1024; const sg = sc.getContext('2d');
+  sg.fillStyle = '#0d1117'; sg.fillRect(0, 0, 2048, 1024);
+  const shirts = ['#b3262c', '#d23a3f', '#e9e9ea', '#c9ccd4', '#2b4a8a', '#1b2233', '#7b1d22', '#f0c419', '#3a3f4b'];
+  const skins = ['#c98d63', '#8d5a3b', '#e0a982', '#a86e48', '#5e3a22'];
+  for (let row = 0; row < 22; row++) {
+    const y = row * 46 + 14;
+    sg.fillStyle = '#151a22'; sg.fillRect(0, y + 30, 2048, 10);
+    for (let c = 4 + (row % 2) * 9; c < 2048; c += 17 + rnd() * 5) {
+      if (rnd() < 0.08) continue;
+      const sh = shirts[Math.floor(rnd() * shirts.length)], dim = 0.55 + rnd() * 0.35;
+      sg.globalAlpha = dim; sg.fillStyle = sh; sg.beginPath(); sg.roundRect(c, y + 12, 13, 20, 4); sg.fill();
+      sg.fillStyle = skins[Math.floor(rnd() * skins.length)]; sg.beginPath(); sg.arc(c + 6.5, y + 8, 5, 0, 7); sg.fill();
+      if (rnd() < 0.5) { sg.fillStyle = '#1a120c'; sg.beginPath(); sg.arc(c + 6.5, y + 5.5, 5, Math.PI, 0); sg.fill(); }
+      sg.globalAlpha = 1;
+    }
+  }
+  const st = canvasTex(sc); st.wrapS = THREE.RepeatWrapping;
+  const standMat = (rep) => { const t = st.clone(); t.needsUpdate = true; t.wrapS = THREE.RepeatWrapping; t.repeat.set(rep, 1); return new THREE.MeshLambertMaterial({ map: t, color: 0x6c7280 }); };
+  const wallMat = new THREE.MeshLambertMaterial({ color: '#0d2236' });
+  const ac = document.createElement('canvas'); ac.width = 4096; ac.height = 64; const ag = ac.getContext('2d');
+  ag.fillStyle = '#0b2033'; ag.fillRect(0, 0, 4096, 64); ag.font = '700 30px Poppins'; ag.textBaseline = 'middle'; ag.fillStyle = '#5f86ad';
+  let x = 30; const words = D.boards || ['SMALL-SIDED GAMES', 'COACHING POINTS', 'FOOTBALL DRILLS', 'TRAINING'];
+  for (let i = 0; x < 4096; i++) { const w = words[i % 4]; ag.globalAlpha = i % 2 ? 0.45 : 0.75; ag.fillText(w, x, 34); x += ag.measureText(w).width + 110; }
+  const boardMat = new THREE.MeshBasicMaterial({ map: canvasTex(ac) });
+  // [centre x, centre z, length, rotationY] for each side, facing the pitch
+  const SIDES = [[0, -27, 70, 0], [0, 27, 70, Math.PI], [-23, 0, 60, Math.PI / 2], [23, 0, 60, -Math.PI / 2]];
+  for (const [cx, cz, len, ry] of SIDES) {
+    const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = ry; scene.add(g);
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(len, 1.0), boardMat); board.position.set(0, 0.5, 0); g.add(board);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(len + 8, 1.4, 0.6), wallMat); wall.position.set(0, 0.7, -1.6); g.add(wall);
+    const stand = new THREE.Mesh(new THREE.PlaneGeometry(len + 30, 22), standMat(len / 22)); stand.position.set(0, 7.8, -10.5); stand.rotation.x = -0.62; g.add(stand);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(len + 30, 4, 1), new THREE.MeshLambertMaterial({ color: '#06080c' })); back.position.set(0, 16, -20); g.add(back);
+  }
+  // darker run-off grass beyond the pitch
+}
+// ---- players
+const KIT = {
+  red: { shirt: '#d42a2f', shorts: '#f3f3f1', socks: '#d42a2f' },
+  white: { shirt: '#f3f3f1', shorts: '#1f2a44', socks: '#f3f3f1' },
+  gk1: { shirt: '#2bb673', shorts: '#14171c', socks: '#2bb673' },
+  gk2: { shirt: '#f4c430', shorts: '#14171c', socks: '#f4c430' },
+  staff: { shirt: '#1d2027', shorts: '#1d2027', socks: '#1d2027' },
+};
+const SKINS = ['#c98d63', '#8d5a3b', '#e0a982', '#a86e48', '#6e4429'];
+const matCache = {};
+const M = c => matCache[c] || (matCache[c] = new THREE.MeshStandardMaterial({ color: c, roughness: 0.62, metalness: 0.0 }));
+function makePlayer(kit, skin, hair, staff, gk) {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const cloth = c => matCache['c' + c] || (matCache['c' + c] = new THREE.MeshStandardMaterial({ color: c, roughness: 0.78 }));
+  const skinM = c => matCache['s' + c] || (matCache['s' + c] = new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 }));
+  const mk = (geo, mat, x, y, z, parent) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; (parent || body).add(m); return m; };
+  const cap = (r, l, s = 12) => new THREE.CapsuleGeometry(r, l, 6, s);
+  const lathe = (pts, seg = 18) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+  const pelvis = new THREE.Group(); pelvis.position.y = 0.98; body.add(pelvis);
+  const legs = [], knees = [];
+  for (const sx of [-1, 1]) {
+    const hip = new THREE.Group(); hip.position.set(0.098 * sx, -0.03, 0); pelvis.add(hip);
+    const th = mk(cap(0.082, 0.3), skinM(skin), 0, -0.22, 0, hip); th.scale.set(1, 1, 1.05);
+    mk(new THREE.CylinderGeometry(0.098, 0.092, 0.2, 14), cloth(kit.shorts), 0, -0.06, 0, hip); // short leg
+    const knee = new THREE.Group(); knee.position.y = -0.46; hip.add(knee);
+    mk(cap(0.064, 0.3), cloth(kit.socks), 0, -0.21, 0, knee).scale.set(1, 1, 1.1);
+    mk(new THREE.SphereGeometry(0.06, 10, 8), cloth(kit.socks), 0, -0.02, 0.01, knee);
+    const boot = mk(new THREE.BoxGeometry(0.1, 0.07, 0.26), cloth('#121318'), 0, -0.45, 0.05, knee);
+    mk(new THREE.BoxGeometry(0.1, 0.02, 0.24), cloth('#e8e8e8'), 0, -0.485, 0.05, knee);
+    legs.push(hip); knees.push(knee);
+  }
+  const shorts = mk(lathe([[0.0, -0.02], [0.2, -0.02], [0.205, 0.08], [0.19, 0.17], [0.0, 0.17]]), cloth(kit.shorts), 0, -0.03, 0, pelvis); shorts.scale.z = 0.72;
+  const chest = new THREE.Group(); chest.position.y = 0.12; pelvis.add(chest);
+  // tapered torso: waist -> chest -> shoulders
+  const torso = mk(lathe([[0.0, 0.0], [0.165, 0.0], [0.17, 0.12], [0.19, 0.26], [0.205, 0.4], [0.2, 0.47], [0.13, 0.53], [0.06, 0.55], [0.0, 0.55]], 20), cloth(kit.shirt), 0, 0, 0, chest);
+  torso.scale.set(1.08, 1, 0.68);
+  const collar = mk(new THREE.TorusGeometry(0.062, 0.016, 6, 16), cloth(gk ? '#14171c' : (kit.shirt === '#f3f3f1' ? '#1f2a44' : '#f3f3f1')), 0, 0.535, 0.004, chest); collar.rotation.x = Math.PI / 2;
+  const arms = [], elbows = [];
+  for (const sx of [-1, 1]) {
+    const sh = new THREE.Group(); sh.position.set(0.225 * sx, 0.46, 0); chest.add(sh);
+    mk(new THREE.SphereGeometry(0.074, 12, 10), cloth(kit.shirt), 0, -0.01, 0, sh);
+    mk(cap(0.058, 0.17), cloth(kit.shirt), 0, -0.13, 0, sh);
+    const el = new THREE.Group(); el.position.y = -0.29; sh.add(el);
+    mk(cap(0.046, 0.2), gk ? cloth(kit.shirt) : skinM(skin), 0, -0.14, 0, el);
+    mk(new THREE.SphereGeometry(0.05, 10, 8), gk ? cloth('#f2f2f2') : skinM(skin), 0, -0.29, 0.005, el).scale.set(0.9, 1.15, 0.7);
+    arms.push(sh); elbows.push(el);
+  }
+  const neck = new THREE.Group(); neck.position.y = 0.55; chest.add(neck);
+  mk(new THREE.CylinderGeometry(0.05, 0.058, 0.1, 12), skinM(skin), 0, 0.02, 0, neck);
+  const head = new THREE.Group(); head.position.y = 0.09; neck.add(head);
+  const skull = mk(new THREE.SphereGeometry(0.112, 22, 18), skinM(skin), 0, 0.085, 0, head); skull.scale.set(0.9, 1.1, 1.0);
+  mk(new THREE.SphereGeometry(0.07, 14, 10), skinM(skin), 0, 0.03, 0.03, head).scale.set(1, 0.8, 1); // jaw
+  for (const sx of [-1, 1]) { mk(new THREE.SphereGeometry(0.022, 8, 6), skinM(skin), 0.1 * sx, 0.08, -0.005, head); }
+  mk(new THREE.SphereGeometry(0.018, 8, 6), skinM(skin), 0, 0.07, 0.11, head);
+  const hm = mk(new THREE.SphereGeometry(0.118, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2.1), cloth(hair), 0, 0.1, -0.008, head); hm.scale.set(0.93, 1.0, 1.04); hm.rotation.x = -0.22;
+  g.scale.setScalar(1.42); scene.add(g);
+  return { g, body, pelvis, chest, legs, knees, arms, elbows, neck, head };
+}
+const PL = {}; window.PL = PL;
+PIDS.forEach((id, i) => { PL[id] = makePlayer(KIT[TEAM[id]], SKINS[(i * 3) % SKINS.length], ['#17110c', '#2b2118', '#3d2a17', '#0f0c0a'][i % 4], TEAM[id] === 'staff', TEAM[id].startsWith('gk')); });
+function ballTexture() {
+  const w = 1024, h = 512, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d'), img = g.createImageData(w, h);
+  const ico = new THREE.IcosahedronGeometry(1, 0).toNonIndexed().attributes.position.array;
+  const pent = [], hex = [];
+  for (let i = 0; i < ico.length; i += 9) {
+    const tri = [0, 1, 2].map(k => new THREE.Vector3(ico[i + k * 3], ico[i + k * 3 + 1], ico[i + k * 3 + 2]).normalize());
+    hex.push(tri[0].clone().add(tri[1]).add(tri[2]).normalize());
+    for (const v of tri) if (!pent.some(p => p.distanceTo(v) < 1e-3)) pent.push(v);
+  }
+  const P5 = pent.map(v => [v.x, v.y, v.z]), H6 = hex.map(v => [v.x, v.y, v.z]);
+  for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
+    const u = px / w, vv = py / h, st = Math.sin(Math.PI * vv);
+    const d = [-Math.cos(2 * Math.PI * u) * st, Math.cos(Math.PI * vv), Math.sin(2 * Math.PI * u) * st];
+    let b1 = 1e9, b2 = 1e9, isP = false;
+    for (const c of P5) { const a = Math.acos(clamp(c[0] * d[0] + c[1] * d[1] + c[2] * d[2], -1, 1)) / 0.688; if (a < b1) { b2 = b1; b1 = a; isP = true; } else if (a < b2) b2 = a; }
+    for (const c of H6) { const a = Math.acos(clamp(c[0] * d[0] + c[1] * d[1] + c[2] * d[2], -1, 1)) / 0.866; if (a < b1) { b2 = b1; b1 = a; isP = false; } else if (a < b2) b2 = a; }
+    let col = isP ? [28, 30, 36] : [246, 246, 242];
+    if (b2 - b1 < 0.022) col = isP ? [60, 62, 70] : [168, 172, 178];
+    const o = (py * w + px) * 4; img.data[o] = col[0]; img.data[o + 1] = col[1]; img.data[o + 2] = col[2]; img.data[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0); return canvasTex(cv);
+}
+const BR = 0.3;
+const ball = new THREE.Mesh(new THREE.SphereGeometry(BR, 48, 32), new THREE.MeshPhysicalMaterial({ map: ballTexture(), roughness: 0.38, clearcoat: 1.0, clearcoatRoughness: 0.18 }));
+const BALLQ = []; { const q = new THREE.Quaternion(), dq = new THREE.Quaternion(), ax = new THREE.Vector3();
+  for (let f = 0; f <= NF; f++) { if (f) { const dx = BALL[f][0] - BALL[f - 1][0], dz = BALL[f][2] - BALL[f - 1][2], dd = Math.hypot(dx, dz); if (dd > 1e-5 && dd < 3) { ax.set(dz / dd, 0, -dx / dd); dq.setFromAxisAngle(ax, dd / BR); q.premultiply(dq); } } BALLQ.push(q.clone()); } }
+ball.castShadow = true; scene.add(ball);
+const cones = [];
+for (let i = 0; i < 8; i++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.34, 10), new THREE.MeshLambertMaterial({ color: '#ff6a1f' })); c.castShadow = true; scene.add(c); cones.push(c); }
+
+// ---- ground overlay (world-space drawing)
+const OV = 2048, OE = 26, OS = OV / (2 * OE);
+const ovc = document.createElement('canvas'); ovc.width = ovc.height = OV; const og = ovc.getContext('2d');
+const ovTex = canvasTex(ovc);
+const ovMesh = new THREE.Mesh(new THREE.PlaneGeometry(2 * OE, 2 * OE), new THREE.MeshBasicMaterial({ map: ovTex, transparent: true, depthWrite: false }));
+ovMesh.rotation.x = -Math.PI / 2; ovMesh.position.y = 0.03; ovMesh.renderOrder = 1; scene.add(ovMesh);
+const ox = v => (v + OE) * OS;
+
+// ================= FRAME STATE HELPERS =================
+const P = (id, f) => POS[id][f];
+function camAt(t) {
+  let i = 0; while (i < CAM.length - 2 && CAM[i + 1][0] <= t) i++;
+  const a = CAM[i], b = CAM[i + 1];
+  if (t >= b[0]) return b.slice(1, 6);
+  if (b[6] === 'J') return a.slice(1, 6);
+  const pv = CAM[i - 1] && a[6] !== 'J' ? CAM[i - 1] : null, nx = CAM[i + 2] && CAM[i + 2][6] !== 'J' ? CAM[i + 2] : null;
+  const dt = b[0] - a[0], s = (t - a[0]) / dt, s2 = s * s, s3 = s2 * s, r = [];
+  for (let k = 1; k <= 5; k++) {
+    const m0 = pv ? (b[k] - pv[k]) / (b[0] - pv[0]) * dt * 0.8 : 0, m1 = nx ? (nx[k] - a[k]) / (nx[0] - a[0]) * dt * 0.8 : 0;
+    r.push((2 * s3 - 3 * s2 + 1) * a[k] + (s3 - 2 * s2 + s) * m0 + (-2 * s3 + 3 * s2) * b[k] + (s3 - s2) * m1);
+  }
+  return r;
+}
+function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+
+// ---- overlay primitives (meters)
+function oLine(pts, color, w, alpha, dash) {
+  if (alpha <= 0.001) return;
+  og.save(); og.globalAlpha = alpha; og.strokeStyle = color; og.lineWidth = w * OS; og.lineCap = 'round'; og.lineJoin = 'round';
+  if (dash) og.setLineDash(dash.map(d => d * OS));
+  og.beginPath(); pts.forEach((p, i) => i ? og.lineTo(ox(p[0]), ox(p[1])) : og.moveTo(ox(p[0]), ox(p[1]))); og.stroke(); og.restore();
+}
+function oPoly(pts, fill, alpha, stroke, w, dash) {
+  if (alpha <= 0.001) return;
+  og.save(); og.globalAlpha = alpha; og.beginPath(); pts.forEach((p, i) => i ? og.lineTo(ox(p[0]), ox(p[1])) : og.moveTo(ox(p[0]), ox(p[1]))); og.closePath();
+  if (fill) { og.fillStyle = fill; og.fill(); }
+  if (stroke) { og.strokeStyle = stroke; og.lineWidth = w * OS; if (dash) og.setLineDash(dash.map(d => d * OS)); og.stroke(); }
+  og.restore();
+}
+function oRing(x, z, r, color, alpha, w = 0.13, fillA = 0.22) {
+  if (alpha <= 0.001) return;
+  og.save(); og.globalAlpha = alpha; og.beginPath(); og.arc(ox(x), ox(z), r * OS, 0, 7);
+  og.fillStyle = hexA(color, fillA); og.fill(); og.strokeStyle = color; og.lineWidth = w * OS; og.stroke(); og.restore();
+}
+function oArrowHead(a, b, color, alpha, size = 0.7) {
+  if (alpha <= 0.001) return;
+  const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / d, uz = (b[1] - a[1]) / d;
+  oPoly([[b[0] + ux * size * 0.3, b[1] + uz * size * 0.3], [b[0] - ux * size + -uz * size * 0.55, b[1] - uz * size + ux * size * 0.55], [b[0] - ux * size - -uz * size * 0.55, b[1] - uz * size - ux * size * 0.55]], color, alpha);
+}
+function oArrow(a, b, color, alpha, prog = 1, dash = [0.55, 0.38], w = 0.14, pad = 0.6) {
+  if (alpha <= 0.001 || prog <= 0) return;
+  const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / d, uz = (b[1] - a[1]) / d;
+  const s = [a[0] + ux * pad, a[1] + uz * pad], e0 = [b[0] - ux * pad, b[1] - uz * pad];
+  const e = [lerp(s[0], e0[0], prog), lerp(s[1], e0[1], prog)];
+  oLine([s, e], color, w, alpha, dash);
+  oArrowHead(s, e, color, alpha);
+}
+function hull(pts) {
+  pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const p of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (const p of pts.slice().reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+const fAt = t => clamp(Math.round(t * FPS), 0, NF);
+
+function triAt(t) {
+  const live = D.triLive ? D.triLive(t) : false;
+  if (!live) return null;
+  const bs = ballState(t);
+  let h = bs.h, t0 = 0, out = 1;
+  if (!h) { const p = bs.fl; h = p.from; out = 1 - ease((t - p.t) / 0.35); }
+  if (!h || !ATT.includes(h)) return null;
+  for (const p of PASSES) { if (p.t > t) break; if (p.to === h && (p.cut || p.tA <= t)) t0 = p.cut ? p.t : p.tA; }
+  if (!bs.h) { for (const p of PASSES) { if (p.to === h && p.tA <= bs.fl.t) t0 = p.tA; } }
+  const f0 = fAt(t0), hp = P(h, f0);
+  const ids = ATT.filter(id => id !== h).sort((a, b) => { const pa = P(a, f0), pb = P(b, f0); return Math.hypot(pa[0] - hp[0], pa[1] - hp[1]) - Math.hypot(pb[0] - hp[0], pb[1] - hp[1]); }).slice(0, 2);
+  return { ids: [h, ...ids], a: Math.min(ease((t - t0) / 0.35), out) * env(t, 0.2, 99, 0.4) * 0.95 };
+}
+const OVL = {};
+function drawOverlay(t, f) {
+  og.clearRect(0, 0, OV, OV);
+  for (const id of PIDS) {
+    const [x, z] = P(id, f); if (Math.abs(x) > OE - 1 || Math.abs(z) > OE - 1) continue;
+    const gr = og.createRadialGradient(ox(x), ox(z), 0, ox(x), ox(z), 0.62 * OS);
+    gr.addColorStop(0, 'rgba(10,30,10,0.42)'); gr.addColorStop(1, 'rgba(10,30,10,0)');
+    og.fillStyle = gr; og.beginPath(); og.arc(ox(x), ox(z), 0.62 * OS, 0, 7); og.fill();
+  }
+  if (D.overlay) D.overlay(t, f, OVL);
+  ovTex.needsUpdate = true;
+}
+
+// ================= 2D UI =================
+const out = document.getElementById('out'), ctx = out.getContext('2d');
+const v3 = new THREE.Vector3();
+function project(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x * 0.5 + 0.5) * W, (-v3.y * 0.5 + 0.5) * H]; }
+
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+
+const TAGS = D.TAGS || [];
+function drawTag(tg, t, f) {
+  const a = env(t, tg.t0, tg.t1, 0.2); if (a <= 0) return;
+  let x, y;
+  if (Array.isArray(tg.at)) [x, y] = project(tg.at[0], 0.1, tg.at[1]);
+  else if (tg.at === 'hull') { const hp = ATT.map(id => P(id, f)); const cx = hp.reduce((s, p) => s + p[0], 0) / 6, cz = hp.reduce((s, p) => s + p[1], 0) / 6; [x, y] = project(cx, 0.1, cz); }
+  else if (tg.at === 'gap') { const p1 = P('B1', f), p2 = P('B2', f); [x, y] = project((p1[0] + p2[0]) / 2, 0.1, (p1[1] + p2[1]) / 2); }
+  else { const [px, pz] = P(tg.at, f); [x, y] = project(px, 2.45, pz); }
+  const sc = easeBack((t - tg.t0) / 0.28);
+  const fs = tg.big ? 34 : 25;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.font = `700 ${fs}px Poppins`; ctx.letterSpacing = '1.5px';
+  const tw = ctx.measureText(tg.text).width, pw = tw + 30, ph = fs + 18;
+  const cy = tg.ground || tg.at === 'hull' || tg.at === 'gap' ? y : y - ph / 2 - 8;
+  ctx.translate(clamp(x, pw / 2 + 24, W - pw / 2 - 24), cy); ctx.scale(sc, sc);
+  const bg = tg.style === 'ybg' ? C.yellow : 'rgba(22,26,33,0.9)';
+  const fg = { ybg: '#16181d', y: C.yellow, d: '#ffffff', r: C.red, g: C.green, o: C.orange, b: C.blue }[tg.style];
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3;
+  rr(-pw / 2, -ph / 2, pw, ph, 10); ctx.fillStyle = bg; ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(tg.text, 0, 2);
+  ctx.restore();
+}
+
+const HEADERS = D.HEADERS || [];
+function titleWithDot(text, x, y, size, dot = C.blue) {
+  ctx.font = `700 ${size}px Poppins`; ctx.letterSpacing = '0px';
+  const tw = ctx.measureText(text).width, dw = ctx.measureText('.').width;
+  const sx = x - (tw + dw) / 2;
+  ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.fillText(text, sx, y);
+  ctx.fillStyle = dot; ctx.fillText('.', sx + tw, y);
+}
+function drawHeader(t) {
+  for (const h of HEADERS) {
+    const a = env(t, h.t0, h.t1, 0.3); if (a <= 0) continue;
+    const dy = (1 - easeOut((t - h.t0) / 0.4)) * 24;
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(0, dy);
+    ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 3;
+    ctx.textBaseline = 'alphabetic';
+    if (h.hook) {
+      titleWithDot('', 0, 0, 10);
+      ctx.font = '700 52px Poppins'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
+      ctx.fillText(h.hook[0], W / 2, 200);
+      titleWithDot(h.hook[1], W / 2, 268, 52);
+    } else {
+      ctx.font = '700 22px Poppins'; ctx.letterSpacing = '6px'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillText(h.label, W / 2 + 3, 168);
+      titleWithDot(h.title, W / 2, 248, 72);
+      const [n, k] = h.seg, sw = 46, gap = 12, tot = n * sw + (n - 1) * gap;
+      ctx.shadowColor = 'transparent';
+      for (let i = 0; i < n; i++) { ctx.fillStyle = i <= k ? C.blue : 'rgba(255,255,255,0.35)'; rr(W / 2 - tot / 2 + i * (sw + gap), 280, sw, 6, 3); ctx.fill(); }
+    }
+    ctx.restore();
+  }
+}
+
+// captions: *word* red, {word} blue, [word] yellow
+const CAPS = D.CAPS || [];
+function parseWords(s) {
+  return s.split(' ').map(w => {
+    let col = '#fff', m;
+    if ((m = w.match(/^\*(.*)\*$/))) { col = C.red; w = m[1]; }
+    else if ((m = w.match(/^\{(.*)\}$/))) { col = C.blue; w = m[1]; }
+    else if ((m = w.match(/^\[(.*)\]$/))) { col = C.yellow; w = m[1]; }
+    return { w, col };
+  });
+}
+function drawCaption(t) {
+  for (const [t0, t1, s] of CAPS) {
+    if (t < t0 || t > t1) continue;
+    const words = parseWords(s), fs = 56, lh = 68, maxW = 900;
+    ctx.save(); ctx.font = `700 ${fs}px Poppins`; ctx.letterSpacing = '0.5px'; ctx.textBaseline = 'middle';
+    const sp = ctx.measureText(' ').width;
+    const lines = [[]]; let lw = 0;
+    for (const wd of words) { wd.width = ctx.measureText(wd.w).width; if (lw + wd.width > maxW && lines[lines.length - 1].length) { lines.push([]); lw = 0; } lines[lines.length - 1].push(wd); lw += wd.width + sp; }
+    const outA = clamp((t1 - t) / 0.18, 0, 1);
+    const cy = 1335 - (lines.length - 1) * lh / 2;
+    let idx = 0;
+    lines.forEach((ln, li) => {
+      const tot = ln.reduce((s, w) => s + w.width, 0) + sp * (ln.length - 1);
+      let x = W / 2 - tot / 2;
+      for (const wd of ln) {
+        const ta = t - (t0 + idx * 0.06); idx++;
+        const a = clamp(ta / 0.12, 0, 1) * outA;
+        if (a > 0) {
+          const sc = lerp(0.75, 1, easeBack(ta / 0.2));
+          ctx.save(); ctx.globalAlpha = a; ctx.translate(x + wd.width / 2, cy + li * lh); ctx.scale(sc, sc);
+          ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 4;
+          ctx.fillStyle = wd.col; ctx.textAlign = 'center'; ctx.fillText(wd.w, 0, 0); ctx.restore();
+        }
+        x += wd.width + sp;
+      }
+    });
+    ctx.restore();
+  }
+}
+function drawCounter(t) {
+  if (!CNT) return;
+  const a = env(t, CNT.show[0], CNT.show[1], 0.3); if (a <= 0) return;
+  const counted = PASSES.filter(p => !p.cut && p.t >= CNT.t0 && p.t < CNT.t1).slice(0, CNT.n);
+  let n = 0; for (const p of counted) if (t >= p.tA) n++;
+  const done = n >= CNT.n;
+  ctx.save(); ctx.globalAlpha = a;
+  const w = 210 + CNT.n * 36 + 30, h = 74, x = W / 2 - w / 2, y = 330;
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 3;
+  rr(x, y, w, h, 37); ctx.fillStyle = done ? C.yellow : 'rgba(22,26,33,0.88)'; ctx.fill(); ctx.shadowColor = 'transparent';
+  ctx.font = '700 24px Poppins'; ctx.letterSpacing = '3px'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  ctx.fillStyle = done ? '#16181d' : '#fff'; ctx.fillText('PASSES', x + 34, y + h / 2 + 2);
+  for (let i = 0; i < CNT.n; i++) {
+    const cx = x + 206 + i * 36, cy = y + h / 2, p = counted[i];
+    const k = p ? easeBack((t - p.tA) / 0.25) : 0;
+    ctx.beginPath(); ctx.arc(cx, cy, 11, 0, 7); ctx.strokeStyle = done ? '#16181d' : 'rgba(255,255,255,0.5)'; ctx.lineWidth = 3; ctx.stroke();
+    if (p && t >= p.tA) { ctx.beginPath(); ctx.arc(cx, cy, 11 * clamp(k, 0, 1.3), 0, 7); ctx.fillStyle = done ? '#16181d' : C.yellow; ctx.fill(); }
+  }
+  ctx.restore();
+  const last = counted[CNT.n - 1]; if (!last) return;
+  const b = env(t, last.tA, last.tA + 1.1, 0.15);
+  if (b > 0) {
+    const sc = easeBack((t - last.tA) / 0.3);
+    ctx.save(); ctx.globalAlpha = b; ctx.translate(W / 2, 560); ctx.scale(sc, sc);
+    ctx.font = '700 110px Poppins'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.letterSpacing = '0px';
+    ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 24; ctx.fillStyle = C.yellow; ctx.fillText('+1 POINT', 0, 0); ctx.restore();
+  }
+}
+const GRN = '#7ddc6b', GRN2 = '#2fbf71';
+function drawOutro(t) {
+  const a = ease((t - 54.2) / 0.6); if (a <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = a;
+  const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#0f4a2c'); bg.addColorStop(0.55, '#0b3822'); bg.addColorStop(1, '#072516');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  // faint mowing stripes + pitch markings, like the app's green UI
+  for (let i = 0; i < 12; i++) { ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.04)'; ctx.fillRect(0, i * 160, W, 160); }
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 4;
+  ctx.strokeRect(60, -40, W - 120, H + 80);
+  ctx.beginPath(); ctx.moveTo(60, H * 0.5); ctx.lineTo(W - 60, H * 0.5); ctx.stroke();
+  ctx.beginPath(); ctx.arc(W / 2, H * 0.5, 190, 0, 7); ctx.stroke();
+  ctx.strokeRect(W / 2 - 260, -40, 520, 300); ctx.strokeRect(W / 2 - 260, H - 260, 520, 300);
+  const g = ctx.createRadialGradient(W / 2, 300, 40, W / 2, 300, 900); g.addColorStop(0, 'rgba(125,220,107,0.20)'); g.addColorStop(1, 'rgba(125,220,107,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const step = (t0, fn) => { const k = ease((t - t0) / 0.35); if (k <= 0) return; ctx.save(); ctx.globalAlpha = a * k; ctx.translate(0, (1 - k) * 22); fn(); ctx.restore(); };
+  ctx.textBaseline = 'alphabetic';
+  step(54.4, () => { ctx.font = '700 24px Poppins'; ctx.letterSpacing = '7px'; ctx.textAlign = 'center'; ctx.fillStyle = GRN; ctx.fillText('SESSION CARD', W / 2 + 3, 250); });
+  step(54.5, () => { ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 16; titleWithDot(D.outro.title, W / 2, 340, 72, GRN); });
+  step(54.7, () => {
+    const pills = D.outro.pills;
+    ctx.font = '700 26px Poppins'; ctx.letterSpacing = '2px';
+    const ws = pills.map(p => ctx.measureText(p).width + 44), tot = ws.reduce((s, w) => s + w, 0) + 18 * 2;
+    let x = W / 2 - tot / 2;
+    pills.forEach((p, i) => { rr(x, 390, ws[i], 58, 29); ctx.fillStyle = 'rgba(125,220,107,0.16)'; ctx.fill(); ctx.strokeStyle = GRN; ctx.lineWidth = 3; ctx.stroke(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(p, x + ws[i] / 2, 421); x += ws[i] + 18; });
+  });
+  const items = D.outro.items;
+  items.forEach((s, i) => step(55.0 + i * 0.3, () => {
+    const y = 560 + i * 104;
+    rr(110, y - 42, 860, 84, 18); ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(125,220,107,0.25)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath(); ctx.arc(168, y, 24, 0, 7); ctx.fillStyle = GRN2; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(157, y + 1); ctx.lineTo(165, y + 9); ctx.lineTo(180, y - 8); ctx.stroke();
+    ctx.font = '700 23px Poppins'; ctx.letterSpacing = '2px'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = 'rgba(125,220,107,0.85)';
+    ctx.fillText('0' + (i + 1), 214, y + 2);
+    ctx.font = '700 40px Poppins'; ctx.letterSpacing = '0px'; ctx.fillStyle = '#fff'; ctx.fillText(s, 268, y + 3);
+  }));
+  step(57.3, () => {
+    ctx.font = '700 56px Poppins'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.letterSpacing = '0.5px';
+    ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 14;
+    const a1 = 'SAVE', b1 = ' THIS FOR YOUR', w1 = ctx.measureText(a1).width, w2 = ctx.measureText(b1).width, sx = W / 2 - (w1 + w2) / 2;
+    ctx.textAlign = 'left'; ctx.fillStyle = C.yellow; ctx.fillText(a1, sx, 1250); ctx.fillStyle = '#fff'; ctx.fillText(b1, sx + w1, 1250);
+    ctx.textAlign = 'center'; ctx.fillText('NEXT SESSION.', W / 2, 1318);
+  });
+  step(57.8, () => {
+    const txt = 'More drills: Small Sided Games Practice app';
+    ctx.font = '500 30px Poppins'; ctx.letterSpacing = '0px'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(txt).width + 60;
+    rr(W / 2 - w / 2, 1376, w, 64, 32); ctx.fillStyle = 'rgba(125,220,107,0.18)'; ctx.fill(); ctx.strokeStyle = GRN; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.fillText(txt, W / 2, 1410);
+  });
+  ctx.restore();
+}
+
+const dofC = document.createElement('canvas'); dofC.width = W; dofC.height = 600; const dg = dofC.getContext('2d');
+function dof(y0, y1, top) {
+  const h = y1 - y0;
+  dg.clearRect(0, 0, W, 600); dg.filter = 'blur(5px)'; dg.drawImage(renderer.domElement, 0, y0, W, h, 0, 0, W, h); dg.filter = 'none';
+  dg.globalCompositeOperation = 'destination-in';
+  const gr = dg.createLinearGradient(0, 0, 0, h);
+  if (top) { gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.35, 'rgba(0,0,0,0.85)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); }
+  else { gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.9)'); }
+  dg.fillStyle = gr; dg.fillRect(0, 0, W, h); dg.globalCompositeOperation = 'source-over';
+  ctx.drawImage(dofC, 0, 0, W, h, 0, y0, W, h);
+}
+const UI = { ctx, rr, C, W, H, env, ease, easeOut, easeBack, clamp, lerp, project, P: (id, f) => POS[id][f] };
+Object.assign(OVL, { og, ox, OS, oLine, oPoly, oRing, oArrow, oArrowHead, hull, P, fAt, hexA, C, ballState, PASSES, YAW, ATT, BLU, triAt, env, ease, easeOut, lerp, clamp, norm, project });
+// ================= RENDER =================
+function setPlayers(f, t) {
+  const [bx, by, bz] = BALL[f];
+  for (const id of PIDS) {
+    const pl = PL[id], [x, z] = POS[id][f], ph = PH[id][f], a = AMP[id][f], yaw = YAW[id][f];
+    const staff = TEAM[id] === 'staff';
+    const seed = id.charCodeAt(0) * 0.37 + (id.charCodeAt(1) || 7) * 1.3;
+    pl.g.position.set(x, 0, z); pl.g.rotation.y = yaw;
+    const idle = 1 - a;
+    // athletic ready stance when idle, relaxed for staff
+    const crouch = staff ? 0.04 : 0.22;
+    const bob = staff ? 0 : Math.sin(t * 5.2 + seed) * 0.5 + 0.5;          // little on-the-toes bounce
+    const sway = Math.sin(t * 1.6 + seed) * 0.035 * idle;                   // weight shift
+    const legsA = [0, 0], kneesA = [0, 0];
+    for (let k = 0; k < 2; k++) {
+      const p = ph + (k ? Math.PI : 0);
+      const run = -Math.sin(p) * 0.72 * a;
+      const swingFlex = Math.max(0, Math.cos(p + 0.35));
+      legsA[k] = run + idle * (-crouch * 0.8 - bob * 0.06 + (k ? sway : -sway) * 2);
+      kneesA[k] = a * (0.15 + 0.8 * swingFlex) + idle * (crouch * 1.6 + bob * 0.12);
+    }
+    // kick / receive overrides
+    let kickLean = 0, armOut = 0;
+    for (const p of PASSES) {
+      if (p.cut) continue;
+      if (p.from === id) {
+        const k = t - p.t;
+        if (k > -0.32 && k < 0.35) {
+          const back = ease((k + 0.32) / 0.24), fwd = easeOut((k + 0.08) / 0.12), rel = ease((k - 0.06) / 0.29);
+          let th, kn;
+          if (k < -0.08) { th = lerp(legsA[1], 0.75, back); kn = lerp(kneesA[1], 1.35, back); }
+          else { th = lerp(0.75, -0.95, fwd); kn = lerp(1.35, 0.12, fwd); th = lerp(th, legsA[1], rel); kn = lerp(kn, kneesA[1], rel); }
+          legsA[1] = th; kneesA[1] = kn; legsA[0] = lerp(legsA[0], -0.1, 0.6); kneesA[0] = lerp(kneesA[0], 0.35, 0.6);
+          const w = env(t, p.t - 0.32, p.t + 0.35, 0.12); kickLean = -0.12 * w; armOut = w;
+        }
+      }
+      if (p.to === id) {
+        const k = t - p.tA;
+        if (k > -0.3 && k < 0.3) { const w = env(t, p.tA - 0.3, p.tA + 0.3, 0.15); legsA[0] = lerp(legsA[0], -0.45, w * 0.7); kneesA[0] = lerp(kneesA[0], 0.5, w * 0.7); kneesA[1] = lerp(kneesA[1], 0.45, w * 0.5); }
+      }
+    }
+    for (let k = 0; k < 2; k++) { pl.legs[k].rotation.x = legsA[k]; pl.knees[k].rotation.x = kneesA[k]; }
+    // arms: counter-swing with bent elbows
+    for (let k = 0; k < 2; k++) {
+      const p = ph + (k ? 0 : Math.PI);
+      pl.arms[k].rotation.x = -Math.sin(p) * 0.75 * a + idle * (staff ? 0.05 : -0.25);
+      pl.arms[k].rotation.z = (k ? -1 : 1) * (0.12 + idle * (staff ? 0 : 0.12) + armOut * 0.55) * -1;
+      pl.elbows[k].rotation.x = -(0.35 + 0.85 * a + idle * (staff ? 0.0 : 0.45));
+    }
+    // pelvis / torso
+    const hipDrop = staff ? 0 : idle * (0.05 + bob * 0.015);
+    pl.pelvis.position.y = 0.98 - hipDrop - 0.035 * a * Math.cos(2 * ph) + 0.02 * a;
+    pl.pelvis.position.x = sway;
+    pl.pelvis.rotation.y = Math.sin(ph) * 0.12 * a;
+    pl.chest.rotation.y = -Math.sin(ph) * 0.22 * a;
+    pl.chest.rotation.x = 0.2 * a + idle * (staff ? 0 : 0.14) + kickLean;
+    // lean into turns
+    pl.body.rotation.z = clamp(-YR[id][f] * SPD[id][f] * 0.035, -0.28, 0.28);
+    // head tracks the ball
+    const toBall = Math.atan2(bx - x, bz - z);
+    const hy = clamp(angDiff(toBall, yaw), -1.0, 1.0);
+    pl.neck.rotation.y = hy * 0.55; pl.head.rotation.y = hy * 0.45;
+    const dist = Math.hypot(bx - x, bz - z);
+    pl.head.rotation.x = staff ? 0.05 : clamp(0.5 - dist * 0.05, 0.05, 0.45) - pl.chest.rotation.x * 0.6;
+  }
+}
+window.renderFrame = function (f) {
+  const t = f / FPS;
+  setPlayers(f, t);
+  const [bx, by, bz] = BALL[f]; ball.position.set(bx, by + BR - 0.16, bz); ball.quaternion.copy(BALLQ[f]);
+  const cp = D.cones ? D.cones(t) : []; cones.forEach((c, i) => { c.visible = i < cp.length; if (i < cp.length) c.position.set(cp[i][0], 0.17, cp[i][1]); });
+  const [tx, tz, d, el, az] = window.camOverride || camAt(t);
+  const e = el * Math.PI / 180, a = (az + Math.sin(t * 0.33) * 2.5) * Math.PI / 180;
+  const dx = Math.sin(t * 0.7) * 0.25, dz = Math.cos(t * 0.53) * 0.2;
+  camera.position.set(tx + dx + Math.sin(a) * Math.cos(e) * d, Math.sin(e) * d, tz + dz + Math.cos(a) * Math.cos(e) * d);
+  camera.lookAt(tx + dx, 0, tz + dz);
+  spot.position.set(tx * 0.6, 55, tz + 14); spot.target.position.set(tx, 0, tz - 1); spot.target.updateMatrixWorld();
+  drawOverlay(t, f);
+  renderer.render(scene, camera);
+  ctx.globalAlpha = 1; ctx.drawImage(renderer.domElement, 0, 0);
+  if (t < 54.8) { dof(0, 560, true); dof(1480, H, false); }
+  // top/bottom vignette for legibility
+  const gt = ctx.createLinearGradient(0, 0, 0, 470); gt.addColorStop(0, 'rgba(0,0,0,0.85)'); gt.addColorStop(0.55, 'rgba(0,0,0,0.45)'); gt.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gt; ctx.fillRect(0, 0, W, 470);
+  const gb = ctx.createLinearGradient(0, 1150, 0, H); gb.addColorStop(0, 'rgba(4,6,10,0)'); gb.addColorStop(1, 'rgba(4,6,10,0)');
+  ctx.fillStyle = gb; ctx.fillRect(0, 1150, W, H - 1150);
+  for (const tg of TAGS) drawTag(tg, t, f);
+  if (D.ui) D.ui(t, f, UI);
+  drawCounter(t);
+  drawHeader(t);
+  drawCaption(t);
+  for (const cc of CUTS.slice(1)) { const fl = Math.max(0, 1 - Math.abs(t - cc) / 0.2);
+  if (fl > 0) { ctx.globalAlpha = fl * 0.6; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; } }
+  drawOutro(t);
+  const fi = 1 - clamp(t / 0.25, 0, 1); if (fi > 0) { ctx.globalAlpha = fi; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  return out.toDataURL('image/jpeg', 0.93);
+};
+window.sfx = { kicks: PASSES.filter(p => !p.cut && !p.shot).map(p => p.t), goals: PASSES.filter(p => p.shot).map(p => p.tA), point: CNT ? ((PASSES.filter(p => !p.cut && p.t >= CNT.t0 && p.t < CNT.t1)[CNT.n - 1] || {}).tA || 0) : 0, scenes: HEADERS.map(h => h.t0).concat([54.2]) };
+window.META = { id: D.id, title: D.title, vo: D.vo || [], ig: D.ig || {}, duration: DUR };
+window.ready = true;
+</script></body></html>

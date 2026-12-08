@@ -1,0 +1,30 @@
+name: Refresh Instagram token
+
+# A long-lived token lasts 60 days. This refreshes it every week and stores the new one.
+# Needs a secret GH_PAT (fine-grained token for this repo with "Secrets: read and write").
+on:
+  schedule:
+    - cron: '0 2 * * 1'           # Mondays 02:00 UTC
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install requests
+      - name: Refresh and save
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_API_HOST: ${{ vars.IG_API_HOST || 'graph.facebook.com' }}
+          FB_APP_ID: ${{ secrets.FB_APP_ID }}
+          FB_APP_SECRET: ${{ secrets.FB_APP_SECRET }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::GH_PAT not set - cannot store a refreshed token"; exit 0; fi
+          NEW=$(python pipeline/refresh_token.py) || { echo "::warning::refresh skipped"; exit 0; }
+          echo "::add-mask::$NEW"
+          gh secret set IG_TOKEN --body "$NEW" --repo "$GITHUB_REPOSITORY"
+          echo "Token refreshed."

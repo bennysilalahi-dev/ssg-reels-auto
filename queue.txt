@@ -1,0 +1,2 @@
+# One drill id per line (file engine/drills/<id>.js). The daily job posts the first one not yet posted.
+counter-attack-3v1-3v3

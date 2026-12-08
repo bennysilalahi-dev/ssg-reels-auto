@@ -1,0 +1,6 @@
+{
+  "name": "ssg-reel-engine",
+  "private": true,
+  "description": "Three.js engine that draws one 60 s SSG drill reel frame by frame",
+  "dependencies": { "three": "0.170.0" }
+}
