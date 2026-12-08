@@ -53,7 +53,10 @@ Akun IG harus berupa **akun Profesional** (Creator atau Bisnis). Pilih **salah s
 Buat *fine-grained personal access token* di GitHub (Settings → Developer settings) khusus untuk repo ini, dengan izin **Secrets: Read and write**. Simpan sebagai secret `GH_PAT`. Setelah itu workflow *Refresh Instagram token* akan memperbarui `IG_TOKEN` setiap Senin.
 
 ## Uji coba pertama
-Buka tab **Actions**, pilih **Daily SSG Reel**, lalu klik **Run workflow**. Hilangkan centang *Publish to Instagram* bila hanya ingin melihat hasilnya dulu. Setelah run selesai (sekitar 25–40 menit), file `reel.mp4` dan `caption.txt` bisa diunduh di bagian **Artifacts** pada halaman run.
+Buka tab **Actions**, pilih **Daily SSG Reel**, lalu klik **Run workflow**. Hilangkan centang *Publish to Instagram* bila hanya ingin melihat hasilnya dulu. Setelah run selesai (sekitar 50 menit), file `reel.mp4` dan `caption.txt` bisa diunduh di bagian **Artifacts** pada halaman run.
+
+## Kuota GitHub Actions
+Satu reel memakan sekitar 50 menit runner, jadi 30 reel per bulan menghabiskan sekitar 1.500 menit. Repo private mendapat 2.000 menit gratis per bulan, sehingga posting harian masih muat. Repo public tidak dibatasi.
 
 ## Menambah drill
 1. Salin salah satu file di `engine/drills/`, lalu ubah `SNAP`/`KF` (posisi pemain per detik), `PASSES`, `CAM`, `TAGS`, `HEADERS`, `CAPS`, `outro`, `vo`, dan `ig`.
