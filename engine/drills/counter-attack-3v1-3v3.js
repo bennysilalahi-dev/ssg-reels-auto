@@ -69,6 +69,8 @@ const CAM = [
  [47.0, 0, -4, 66, 46, 0, 'J'], [50.5, 0, -12, 58, 43, 0], [54, 0, -6, 72, 49, 4], [60, 0, 0, 94, 58, 16],
 ];
 
+  const facing = (id, t, x, z, ty) => (id === 'R4' && t > 30.1 && t < 31.9) ? Math.atan2(9 - x, 4 - z) : ty;
+
   const pitch = { lines: 'ssg', w: 30, l: 40, goals: true };
   const cones = t => [[-15, -10], [15, -10], [-15, 10], [15, 10], [-15, 0], [15, 0], [-15.6, -20], [15.6, 20]];
 
@@ -232,6 +234,6 @@ Progression: 8 seconds to finish, add a second recovering defender.
     hashtags: ['counterattack', 'counterpress', 'transition', 'smallsidedgames', 'footballcoaching', 'soccercoach', 'grassrootsfootball', 'footballdrills', 'soccerdrills', 'coachingtips'],
   };
 
-  return { id: 'counter-attack-3v1-3v3', title: 'Counter Attack 3v1 to Counter Press 3v3', pitch, cones, overlay, ui,
+  return { id: 'counter-attack-3v1-3v3', ballStart: 'A', facing, title: 'Counter Attack 3v1 to Counter Press 3v3', pitch, cones, overlay, ui,
     SNAP, KF, PASSES, CAM, CUTS, OVR, TEAM, PIDS, FIELD, ATT, BLU, TAGS, HEADERS, CAPS, outro, vo, ig, counter: null };
 }

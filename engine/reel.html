@@ -34,7 +34,8 @@ const DRILL = new URLSearchParams(location.search).get('drill') || 'counter-atta
 const D = (await import(`./drills/${DRILL}.js`)).default({ lerp, ease, easeOut, env, clamp, norm });
 const { SNAP, KF, PASSES, CAM, TEAM, PIDS } = D;
 const CUTS = D.CUTS || [], OVR = D.OVR || {}, ATT = D.ATT || [], BLU = D.BLU || [], FIELD = D.FIELD || PIDS;
-const CNT = D.counter || null; // { t0, t1, n, show: [a, b] }
+const CNT = D.counter || null;
+const HOLD0 = D.startHolder || 'R1', FLASH = D.FLASH || CUTS.slice(1); // { t0, t1, n, show: [a, b] }
 // ================= PATH SAMPLING =================
 function samplePath(kf, t) {
   if (t <= kf[0][0]) return [kf[0][1], kf[0][2]];
@@ -66,7 +67,7 @@ const POS = {}, SPD = {}, YAW = {}, PH = {};
 const posAt = (id, t) => KF[id] ? samplePath(KF[id], t) : [0, 0];
 const HO = 0.62; // ball offset in front of the player
 function resolvePasses() {
-  let holder = 'R1';
+  let holder = HOLD0;
   for (const p of PASSES) {
     if (p.cut) { p.from = null; p.tA = p.t; holder = p.to; continue; }
     p.from = holder;
@@ -92,7 +93,7 @@ if (BLU.length) {
   const cutF = f => PASSES.some(p => p.cut && p.t > (f - 1) / FPS && p.t <= f / FPS);
   for (let f = 0; f <= NF; f++) {
     const t = f / FPS;
-    let h = 'R1', fl = null;
+    let h = HOLD0, fl = null;
     for (const p of PASSES) { if (p.t > t) break; if (p.cut || t >= p.tA) { h = p.to; fl = null; } else { fl = p; h = null; } }
     let focus;
     if (fl) { const s = (t - fl.t) / (fl.tA - fl.t); focus = [lerp(fl.a[0], fl.b[0], 0.35 + 0.65 * s), lerp(fl.a[1], fl.b[1], 0.35 + 0.65 * s)]; }
@@ -115,8 +116,9 @@ if (BLU.length) {
     for (const id of BLU) {
       let [tx, tz] = tgt[id]; tx = clamp(tx, -G, G); tz = clamp(tz, -G, G);
       let hard = 0;
-      const o = OVR[id];
-      if (o && t >= o[0][0] && t <= o[o.length - 1][0]) { const q = samplePath(o, t); hard = ease((t - o[0][0]) / 0.35); tx = lerp(tx, q[0], hard); tz = lerp(tz, q[1], hard); }
+      for (const o of [OVR[id], ...(OVR._list || []).filter(e => e[0] === id).map(e => e[1])]) {
+        if (o && t >= o[0][0] && t <= o[o.length - 1][0]) { const q = samplePath(o, t); hard = ease((t - o[0][0]) / 0.35); tx = lerp(tx, q[0], hard); tz = lerp(tz, q[1], hard); }
+      }
       if (f === 0 || cutF(f)) { bp[id] = [tx, tz]; bv[id] = [0, 0]; }
       else {
         const dx = tx - bp[id][0], dz = tz - bp[id][1], dd = Math.hypot(dx, dz);
@@ -134,7 +136,7 @@ if (BLU.length) {
 for (const id of PIDS) { POS[id] = []; SPD[id] = []; YAW[id] = []; PH[id] = []; for (let f = 0; f <= NF; f++) POS[id].push(posAt(id, f / FPS)); }
 
 function ballState(t) {
-  let h = 'A', fl = null, rest = null;
+  let h = D.ballStart || HOLD0, fl = null, rest = null;
   for (const p of PASSES) {
     if (p.t > t) break;
     if (p.cut || t >= p.tA) { h = p.to; fl = null; rest = p.shot ? p.b : null; }
@@ -173,7 +175,7 @@ for (const id of PIDS) {
       ty = Math.atan2(bx - x, bz - z);
       if (sp > 3) { const vy = Math.atan2(vx, vz); ty = ty + angDiff(vy, ty) * clamp((sp - 3) / 2, 0, 1) * 0.85; }
     }
-    const fo = D.facing ? D.facing(id, t, x, z) : null; if (fo != null) ty = fo;
+    if (D.facing) ty = D.facing(id, t, x, z, ty);
     if (f === 0 || isCut(f)) yaw = ty; else yaw += angDiff(ty, yaw) * 0.14;
     YAW[id].push(yaw);
   }
@@ -243,6 +245,15 @@ function canvasTex(cv) { const t = new THREE.CanvasTexture(cv); t.colorSpace = T
     for (const sz of [-1, 1]) { const gz = hl * sz; L(-bw, gz, -bw, gz - bd * sz); L(bw, gz, bw, gz - bd * sz); L(-bw, gz - bd * sz, bw, gz - bd * sz);
       g.fillStyle = '#fff'; g.beginPath(); g.arc(px(0), px(gz - (bd + 2) * sz), 0.2 * S, 0, 7); g.fill(); }
     g.fillStyle = '#fff'; g.beginPath(); g.arc(px(0), px(0), 0.22 * S, 0, 7); g.fill();
+  } else if (PT.lines === 'pitch') {   // grid drills sit inside a full-size pitch (penalty box behind)
+    const GL = -33, HW = 19.5, TL = 34;
+    L(-TL, GL, TL, GL); L(-TL, GL, -TL, E); L(TL, GL, TL, E); L(-TL, HW, TL, HW);
+    L(-20.16, GL, -20.16, GL + 16.5); L(20.16, GL, 20.16, GL + 16.5); L(-20.16, GL + 16.5, 20.16, GL + 16.5);
+    L(-9.16, GL, -9.16, GL + 5.5); L(9.16, GL, 9.16, GL + 5.5); L(-9.16, GL + 5.5, 9.16, GL + 5.5);
+    g.beginPath(); g.arc(px(0), px(HW), 9.15 * S, 0, Math.PI * 2); g.stroke();
+    const a0 = Math.asin(5.5 / 9.15);
+    g.beginPath(); g.arc(px(0), px(GL + 11), 9.15 * S, a0, Math.PI - a0); g.stroke();
+    g.fillStyle = '#fff'; for (const [x, z] of [[0, GL + 11], [0, HW]]) { g.beginPath(); g.arc(px(x), px(z), 0.22 * S, 0, 7); g.fill(); }
   }
   const tex = canvasTex(cv);
   const m = new THREE.Mesh(new THREE.PlaneGeometry(2 * E, 2 * E), new THREE.MeshLambertMaterial({ map: tex }));
@@ -309,6 +320,8 @@ const KIT = {
   gk1: { shirt: '#2bb673', shorts: '#14171c', socks: '#2bb673' },
   gk2: { shirt: '#f4c430', shorts: '#14171c', socks: '#f4c430' },
   staff: { shirt: '#1d2027', shorts: '#1d2027', socks: '#1d2027' },
+  blue: { shirt: '#2f7ae0', shorts: '#1c3f80', socks: '#2f7ae0' },
+  neu: { shirt: '#ff8a2a', shorts: '#1d2027', socks: '#ff8a2a' },
 };
 const SKINS = ['#c98d63', '#8d5a3b', '#e0a982', '#a86e48', '#6e4429'];
 const matCache = {};
@@ -460,6 +473,8 @@ function hull(pts) {
 }
 const fAt = t => clamp(Math.round(t * FPS), 0, NF);
 
+function pathPts(id, t0, t1) { const out = []; for (let t = t0; t <= t1 + 1e-6; t += 0.1) out.push(P(id, fAt(t))); return out; }
+function oArrowHeadAt(pts, color, a) { if (pts.length < 2) return; const e = pts[pts.length - 1], s0 = pts[Math.max(0, pts.length - 3)]; const [ux, uz] = norm(e[0] - s0[0], e[1] - s0[1]), hd = 0.8; oPoly([[e[0] + ux * hd * 0.3, e[1] + uz * hd * 0.3], [e[0] - ux * hd - uz * hd * 0.55, e[1] - uz * hd + ux * hd * 0.55], [e[0] - ux * hd + uz * hd * 0.55, e[1] - uz * hd - ux * hd * 0.55]], color, a); }
 function triAt(t) {
   const live = D.triLive ? D.triLive(t) : false;
   if (!live) return null;
@@ -498,7 +513,8 @@ function drawTag(tg, t, f) {
   const a = env(t, tg.t0, tg.t1, 0.2); if (a <= 0) return;
   let x, y;
   if (Array.isArray(tg.at)) [x, y] = project(tg.at[0], 0.1, tg.at[1]);
-  else if (tg.at === 'hull') { const hp = ATT.map(id => P(id, f)); const cx = hp.reduce((s, p) => s + p[0], 0) / 6, cz = hp.reduce((s, p) => s + p[1], 0) / 6; [x, y] = project(cx, 0.1, cz); }
+  else if (tg.at === 'bhull') { const hp = BLU.map(id => P(id, f)); [x, y] = project(hp.reduce((s, p) => s + p[0], 0) / hp.length, 0.1, hp.reduce((s, p) => s + p[1], 0) / hp.length); }
+  else if (tg.at === 'hull') { const hp = ATT.map(id => P(id, f)); const cx = hp.reduce((s, p) => s + p[0], 0) / hp.length, cz = hp.reduce((s, p) => s + p[1], 0) / hp.length; [x, y] = project(cx, 0.1, cz); }
   else if (tg.at === 'gap') { const p1 = P('B1', f), p2 = P('B2', f); [x, y] = project((p1[0] + p2[0]) / 2, 0.1, (p1[1] + p2[1]) / 2); }
   else { const [px, pz] = P(tg.at, f); [x, y] = project(px, 2.45, pz); }
   const sc = easeBack((t - tg.t0) / 0.28);
@@ -506,7 +522,7 @@ function drawTag(tg, t, f) {
   ctx.save(); ctx.globalAlpha = a;
   ctx.font = `700 ${fs}px Poppins`; ctx.letterSpacing = '1.5px';
   const tw = ctx.measureText(tg.text).width, pw = tw + 30, ph = fs + 18;
-  const cy = tg.ground || tg.at === 'hull' || tg.at === 'gap' ? y : y - ph / 2 - 8;
+  const cy = tg.ground || tg.at === 'hull' || tg.at === 'gap' || tg.at === 'bhull' ? y : y - ph / 2 - 8;
   ctx.translate(clamp(x, pw / 2 + 24, W - pw / 2 - 24), cy); ctx.scale(sc, sc);
   const bg = tg.style === 'ybg' ? C.yellow : 'rgba(22,26,33,0.9)';
   const fg = { ybg: '#16181d', y: C.yellow, d: '#ffffff', r: C.red, g: C.green, o: C.orange, b: C.blue }[tg.style];
@@ -685,7 +701,7 @@ function dof(y0, y1, top) {
   ctx.drawImage(dofC, 0, 0, W, h, 0, y0, W, h);
 }
 const UI = { ctx, rr, C, W, H, env, ease, easeOut, easeBack, clamp, lerp, project, P: (id, f) => POS[id][f] };
-Object.assign(OVL, { og, ox, OS, oLine, oPoly, oRing, oArrow, oArrowHead, hull, P, fAt, hexA, C, ballState, PASSES, YAW, ATT, BLU, triAt, env, ease, easeOut, lerp, clamp, norm, project });
+Object.assign(OVL, { TEAM, pathPts, oArrowHeadAt, og, ox, OS, oLine, oPoly, oRing, oArrow, oArrowHead, hull, P, fAt, hexA, C, ballState, PASSES, YAW, ATT, BLU, triAt, env, ease, easeOut, lerp, clamp, norm, project });
 // ================= RENDER =================
 function setPlayers(f, t) {
   const [bx, by, bz] = BALL[f];
@@ -777,7 +793,7 @@ window.renderFrame = function (f) {
   drawCounter(t);
   drawHeader(t);
   drawCaption(t);
-  for (const cc of CUTS.slice(1)) { const fl = Math.max(0, 1 - Math.abs(t - cc) / 0.2);
+  for (const cc of FLASH) { const fl = Math.max(0, 1 - Math.abs(t - cc) / 0.2);
   if (fl > 0) { ctx.globalAlpha = fl * 0.6; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; } }
   drawOutro(t);
   const fi = 1 - clamp(t / 0.25, 0, 1); if (fi > 0) { ctx.globalAlpha = fi; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
