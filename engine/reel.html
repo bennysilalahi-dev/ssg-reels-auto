@@ -35,7 +35,7 @@ const D = (await import(`./drills/${DRILL}.js`)).default({ lerp, ease, easeOut, 
 const { SNAP, KF, PASSES, CAM, TEAM, PIDS } = D;
 const CUTS = D.CUTS || [], OVR = D.OVR || {}, ATT = D.ATT || [], BLU = D.BLU || [], FIELD = D.FIELD || PIDS;
 const SLOW = D.slow || 1, FPS = 30 * SLOW, NF = Math.round(DUR * FPS);   // slow > 1 plays the drill in slow motion
-const DAY = D.look === 'day', TX = Object.assign({ passes: 'PASSES', point: '+1 POINT', card: 'SESSION CARD', save: 'SAVE', save2: ' THIS FOR YOUR', save3: 'NEXT SESSION.' }, D.text || {});
+const DAY = D.look === 'day', TX = Object.assign({ passes: 'PASSES', point: '+1 POINT', card: 'SESSION CARD', save: 'SAVE', save2: ' THIS FOR YOUR', save3: 'NEXT SESSION.', more: 'More drills: Small Sided Games Practice app' }, D.text || {});
 const CNT = D.counter || null;
 const HOLD0 = D.startHolder || 'R1', FLASH = D.FLASH || CUTS.slice(1); // { t0, t1, n, show: [a, b] }
 // ================= PATH SAMPLING =================
@@ -683,7 +683,7 @@ function drawOutro(t) {
     ctx.textAlign = 'center'; ctx.fillText(TX.save3, W / 2, 1318);
   });
   step(57.8, () => {
-    const txt = 'More drills: Small Sided Games Practice app';
+    const txt = TX.more;
     ctx.font = '500 30px Poppins'; ctx.letterSpacing = '0px'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const w = ctx.measureText(txt).width + 60;
     rr(W / 2 - w / 2, 1376, w, 64, 32); ctx.fillStyle = 'rgba(125,220,107,0.18)'; ctx.fill(); ctx.strokeStyle = GRN; ctx.lineWidth = 2; ctx.stroke();

@@ -4,11 +4,13 @@ usage: python pipeline/mix.py <out_dir>     (needs video.mp4, meta.json, vo.wav 
 import sys, os, json, subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
-import music, music_sport
 
 
 def main(d):
     meta = json.load(open(os.path.join(d, 'meta.json')))
+    dur = float(meta.get('duration', 60))
+    os.environ['REEL_DUR'] = str(dur)
+    import music, music_sport
     s = meta.get('sfx', {})
     scenes = s.get('scenes', [])
     m = music_sport.build(scenes)
@@ -24,7 +26,7 @@ def main(d):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', os.path.join(d, 'video.mp4'), '-i', vo,
                     '-i', os.path.join(d, 'music.wav'), '-i', os.path.join(d, 'sfx.wav'),
                     '-filter_complex', fc, '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
-                    '-ar', '44100', '-movflags', '+faststart', '-t', '60', os.path.join(d, 'reel.mp4')], check=True)
+                    '-ar', '44100', '-movflags', '+faststart', '-t', str(dur), os.path.join(d, 'reel.mp4')], check=True)
     print('mixed ->', os.path.join(d, 'reel.mp4'))
 
 

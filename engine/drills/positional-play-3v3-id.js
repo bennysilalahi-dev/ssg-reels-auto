@@ -220,5 +220,5 @@ const CAM = [
     KF, PASSES, CAM, TEAM, PIDS, FIELD, TAGS, HEADERS, CAPS, outro, vo, ig, counter: { t0: 13.0, t1: 21.0, n: 8, show: [12.9, 22.0] }, FLASH: [24.0],
     slow: 1.3, look: 'day', camElev: 10, camDist: 1.0,
     kits: { red: { shirt: '#e23b3b', shorts: '#b82a2a', socks: '#e23b3b' }, blue: { shirt: '#2f7ae0', shorts: '#1c3f80', socks: '#2f7ae0' }, neu: { shirt: '#f5c518', shorts: '#1d2027', socks: '#f5c518' } },
-    text: { passes: 'UMPAN', point: '+1 POIN', card: 'KARTU SESI', save: 'SIMPAN', save2: ' UNTUK SESI', save3: 'LATIHAN BERIKUTNYA.' } };
+    text: { passes: 'UMPAN', point: '+1 POIN', card: 'KARTU SESI', save: 'SIMPAN', save2: ' UNTUK SESI', save3: 'LATIHAN BERIKUTNYA.', more: 'Materi lain: aplikasi Small Sided Games Practice' } };
 }

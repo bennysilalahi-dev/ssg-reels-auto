@@ -2,7 +2,8 @@
 import numpy as np, wave, sys
 
 SR = 44100
-DUR = 60.0
+import os as _os
+DUR = float(_os.environ.get('REEL_DUR', '60'))
 N = int(SR * DUR)
 rng = np.random.default_rng(3)
 BPM = 96
