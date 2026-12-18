@@ -1,0 +1,35 @@
+name: Voice-over only
+
+# Makes vo.wav for vo/<drill>/meta.json with a free Microsoft neural voice (edge-tts)
+# and commits it back. Used for non-English reels (e.g. Bahasa Indonesia).
+on:
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: 'Folder name under vo/'
+        required: true
+      voice:
+        description: 'edge-tts voice'
+        default: 'id-ID-ArdiNeural'
+
+permissions:
+  contents: write
+
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && pip install numpy soundfile edge-tts
+      - name: Speak
+        env:
+          TTS_ENGINE: edge
+          EDGE_VOICE: ${{ github.event.inputs.voice }}
+          VO_SPEED: '1.0'
+        run: python pipeline/voice.py vo/${{ github.event.inputs.drill }}/meta.json vo/${{ github.event.inputs.drill }}/vo.wav
+      - name: Commit
+        run: |
+          git config user.name "ssg-reels-bot"; git config user.email "ssg-reels-bot@users.noreply.github.com"
+          git add vo/ && git commit -m "Voice-over for ${{ github.event.inputs.drill }}" && git push

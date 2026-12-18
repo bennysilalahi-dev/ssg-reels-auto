@@ -12,13 +12,13 @@ tags = between('const TAGS = [', 'function drawTag(')
 heads = between('const HEADERS = [', 'function titleWithDot(')
 caps = between('const CAPS = [', 'function parseWords(')
 grid = re.search(r'function gridHalf\(t\) \{ (return .*?;) \}', s).group(1)
-live = re.search(r'const live = (.*?);\n', s).group(1)
+_lv = re.search(r'const live = (.*?);\n', s); live = _lv.group(1) if _lv else 'false'
 facing = re.findall(r"    if \((id === .*?)\) (ty [+]?=) (.*?);\n", s)
 title = re.search(r"titleWithDot\('([^']+)', W / 2, 340", s).group(1)
 pills = re.search(r"const pills = (\[.*?\]);", s).group(1)
 items = re.search(r"const items = (\[.*?\]);", s).group(1)
-cf = re.search(r'const COUNT_FROM = ([\d.]+), COUNT_TO = ([\d.]+), NCOUNT = (\d+);', s)
-counter = 'null' if float(cf.group(1)) > 100 else f"{{ t0: {X['count'][0]}, t1: {X['count'][1]}, n: {cf.group(3)}, show: [{cf.group(1)}, {cf.group(2)}] }}"
+cf = re.search(r'const COUNT_FROM = ([\d.]+), COUNT_TO = ([\d.]+)(?:, NCOUNT = (\d+))?;', s)
+counter = 'null' if float(cf.group(1)) > 100 else f"{{ t0: {X['count'][0]}, t1: {X['count'][1]}, n: {cf.group(3) or X.get('ncount', 8)}, show: [{cf.group(1)}, {cf.group(2)}] }}"
 flash = '[]' if 'const CUTS' not in s else 'CUTS' if 'for (const cc of CUTS) {' in s else 'CUTS.slice(1)'
 fac = '\n'.join(f"    if ({c}) ty {'+=' if op == 'ty +=' else '='} {e};" for c, op, e in facing)
 choreo = re.sub(r'^const COUNT_FROM.*\n', '', choreo, flags=re.M)

@@ -75,7 +75,7 @@ def main():
             if errs: print('console errors:', errs[:5])
             b.close(); return
         b.close()
-    total = FPS * DUR
+    total = int(meta.get('frames') or FPS * DUR)
     jobs = [(s, min(s + a.seg, total), os.path.join(a.out, f'seg_{s:05d}.mp4')) for s in range(0, total, a.seg)]
     t0 = time.time()
     with ThreadPoolExecutor(a.workers) as ex:

@@ -11,7 +11,7 @@ html,body{margin:0;background:#000}
 import * as THREE from './node_modules/three/build/three.module.js';
 
 await document.fonts.load('700 40px Poppins'); await document.fonts.load('500 40px Poppins');
-const W = 1080, H = 1920, FPS = 30, DUR = 60, NF = DUR * FPS;
+const W = 1080, H = 1920, DUR = 60;
 const OFFY = 40;                       // shifts the pitch up so captions sit on grass
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, s) => a + (b - a) * s;
@@ -34,6 +34,8 @@ const DRILL = new URLSearchParams(location.search).get('drill') || 'counter-atta
 const D = (await import(`./drills/${DRILL}.js`)).default({ lerp, ease, easeOut, env, clamp, norm });
 const { SNAP, KF, PASSES, CAM, TEAM, PIDS } = D;
 const CUTS = D.CUTS || [], OVR = D.OVR || {}, ATT = D.ATT || [], BLU = D.BLU || [], FIELD = D.FIELD || PIDS;
+const SLOW = D.slow || 1, FPS = 30 * SLOW, NF = Math.round(DUR * FPS);   // slow > 1 plays the drill in slow motion
+const DAY = D.look === 'day', TX = Object.assign({ passes: 'PASSES', point: '+1 POINT', card: 'SESSION CARD', save: 'SAVE', save2: ' THIS FOR YOUR', save3: 'NEXT SESSION.' }, D.text || {});
 const CNT = D.counter || null;
 const HOLD0 = D.startHolder || 'R1', FLASH = D.FLASH || CUTS.slice(1); // { t0, t1, n, show: [a, b] }
 // ================= PATH SAMPLING =================
@@ -208,14 +210,14 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffe
 renderer.setPixelRatio(1); renderer.setSize(W, H);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#04060a');
+scene.background = new THREE.Color(DAY ? '#cfe0ec' : '#04060a');
 
 const camera = new THREE.PerspectiveCamera(40, W / H, 0.5, 400);
 camera.setViewOffset(W, H, 0, OFFY, W, H);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x4a7a40, 1.35));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x4a7a40, DAY ? 1.55 : 1.35));
 const spot = new THREE.SpotLight(0xfff8ee, 0, 150, 0.6, 1.0, 1.6); spot.position.set(0, 55, 18); scene.add(spot, spot.target);
-const sun = new THREE.DirectionalLight(0xfff6e8, 1.9);
+const sun = new THREE.DirectionalLight(0xfff6e8, DAY ? 2.3 : 1.9);
 sun.position.set(-22, 40, 18); sun.target.position.set(0, 0, 0);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 5, far: 120 });
@@ -279,15 +281,15 @@ for (const sz of ((D.pitch && D.pitch.goals) ? [-1, 1] : [])) {
   const rnd = rng(21);
   // crowd texture: seated people (heads + shirts) on dark tiers
   const sc = document.createElement('canvas'); sc.width = 2048; sc.height = 1024; const sg = sc.getContext('2d');
-  sg.fillStyle = '#0d1117'; sg.fillRect(0, 0, 2048, 1024);
+  sg.fillStyle = DAY ? '#8a8f99' : '#0d1117'; sg.fillRect(0, 0, 2048, 1024);
   const shirts = ['#b3262c', '#d23a3f', '#e9e9ea', '#c9ccd4', '#2b4a8a', '#1b2233', '#7b1d22', '#f0c419', '#3a3f4b'];
   const skins = ['#c98d63', '#8d5a3b', '#e0a982', '#a86e48', '#5e3a22'];
   for (let row = 0; row < 22; row++) {
     const y = row * 46 + 14;
-    sg.fillStyle = '#151a22'; sg.fillRect(0, y + 30, 2048, 10);
+    sg.fillStyle = DAY ? '#9aa0a8' : '#151a22'; sg.fillRect(0, y + 30, 2048, 10);
     for (let c = 4 + (row % 2) * 9; c < 2048; c += 17 + rnd() * 5) {
       if (rnd() < 0.08) continue;
-      const sh = shirts[Math.floor(rnd() * shirts.length)], dim = 0.55 + rnd() * 0.35;
+      const sh = shirts[Math.floor(rnd() * shirts.length)], dim = DAY ? 0.85 + rnd() * 0.15 : 0.55 + rnd() * 0.35;
       sg.globalAlpha = dim; sg.fillStyle = sh; sg.beginPath(); sg.roundRect(c, y + 12, 13, 20, 4); sg.fill();
       sg.fillStyle = skins[Math.floor(rnd() * skins.length)]; sg.beginPath(); sg.arc(c + 6.5, y + 8, 5, 0, 7); sg.fill();
       if (rnd() < 0.5) { sg.fillStyle = '#1a120c'; sg.beginPath(); sg.arc(c + 6.5, y + 5.5, 5, Math.PI, 0); sg.fill(); }
@@ -295,8 +297,8 @@ for (const sz of ((D.pitch && D.pitch.goals) ? [-1, 1] : [])) {
     }
   }
   const st = canvasTex(sc); st.wrapS = THREE.RepeatWrapping;
-  const standMat = (rep) => { const t = st.clone(); t.needsUpdate = true; t.wrapS = THREE.RepeatWrapping; t.repeat.set(rep, 1); return new THREE.MeshLambertMaterial({ map: t, color: 0x6c7280 }); };
-  const wallMat = new THREE.MeshLambertMaterial({ color: '#0d2236' });
+  const standMat = (rep) => { const t = st.clone(); t.needsUpdate = true; t.wrapS = THREE.RepeatWrapping; t.repeat.set(rep, 1); return new THREE.MeshLambertMaterial({ map: t, color: DAY ? 0xffffff : 0x6c7280 }); };
+  const wallMat = new THREE.MeshLambertMaterial({ color: DAY ? '#1f5f9e' : '#0d2236' });
   const ac = document.createElement('canvas'); ac.width = 4096; ac.height = 64; const ag = ac.getContext('2d');
   ag.fillStyle = '#0b2033'; ag.fillRect(0, 0, 4096, 64); ag.font = '700 30px Poppins'; ag.textBaseline = 'middle'; ag.fillStyle = '#5f86ad';
   let x = 30; const words = D.boards || ['SMALL-SIDED GAMES', 'COACHING POINTS', 'FOOTBALL DRILLS', 'TRAINING'];
@@ -309,7 +311,7 @@ for (const sz of ((D.pitch && D.pitch.goals) ? [-1, 1] : [])) {
     const board = new THREE.Mesh(new THREE.PlaneGeometry(len, 1.0), boardMat); board.position.set(0, 0.5, 0); g.add(board);
     const wall = new THREE.Mesh(new THREE.BoxGeometry(len + 8, 1.4, 0.6), wallMat); wall.position.set(0, 0.7, -1.6); g.add(wall);
     const stand = new THREE.Mesh(new THREE.PlaneGeometry(len + 30, 22), standMat(len / 22)); stand.position.set(0, 7.8, -10.5); stand.rotation.x = -0.62; g.add(stand);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(len + 30, 4, 1), new THREE.MeshLambertMaterial({ color: '#06080c' })); back.position.set(0, 16, -20); g.add(back);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(len + 30, 4, 1), new THREE.MeshLambertMaterial({ color: DAY ? '#9db1c2' : '#06080c' })); back.position.set(0, 16, -20); g.add(back);
   }
   // darker run-off grass beyond the pitch
 }
@@ -323,6 +325,7 @@ const KIT = {
   blue: { shirt: '#2f7ae0', shorts: '#1c3f80', socks: '#2f7ae0' },
   neu: { shirt: '#ff8a2a', shorts: '#1d2027', socks: '#ff8a2a' },
 };
+Object.assign(KIT, D.kits || {});
 const SKINS = ['#c98d63', '#8d5a3b', '#e0a982', '#a86e48', '#6e4429'];
 const matCache = {};
 const M = c => matCache[c] || (matCache[c] = new THREE.MeshStandardMaterial({ color: c, roughness: 0.62, metalness: 0.0 }));
@@ -616,7 +619,7 @@ function drawCounter(t) {
   ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 3;
   rr(x, y, w, h, 37); ctx.fillStyle = done ? C.yellow : 'rgba(22,26,33,0.88)'; ctx.fill(); ctx.shadowColor = 'transparent';
   ctx.font = '700 24px Poppins'; ctx.letterSpacing = '3px'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  ctx.fillStyle = done ? '#16181d' : '#fff'; ctx.fillText('PASSES', x + 34, y + h / 2 + 2);
+  ctx.fillStyle = done ? '#16181d' : '#fff'; ctx.fillText(TX.passes, x + 34, y + h / 2 + 2);
   for (let i = 0; i < CNT.n; i++) {
     const cx = x + 206 + i * 36, cy = y + h / 2, p = counted[i];
     const k = p ? easeBack((t - p.tA) / 0.25) : 0;
@@ -630,7 +633,7 @@ function drawCounter(t) {
     const sc = easeBack((t - last.tA) / 0.3);
     ctx.save(); ctx.globalAlpha = b; ctx.translate(W / 2, 560); ctx.scale(sc, sc);
     ctx.font = '700 110px Poppins'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.letterSpacing = '0px';
-    ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 24; ctx.fillStyle = C.yellow; ctx.fillText('+1 POINT', 0, 0); ctx.restore();
+    ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 24; ctx.fillStyle = C.yellow; ctx.fillText(TX.point, 0, 0); ctx.restore();
   }
 }
 const GRN = '#7ddc6b', GRN2 = '#2fbf71';
@@ -651,7 +654,7 @@ function drawOutro(t) {
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const step = (t0, fn) => { const k = ease((t - t0) / 0.35); if (k <= 0) return; ctx.save(); ctx.globalAlpha = a * k; ctx.translate(0, (1 - k) * 22); fn(); ctx.restore(); };
   ctx.textBaseline = 'alphabetic';
-  step(54.4, () => { ctx.font = '700 24px Poppins'; ctx.letterSpacing = '7px'; ctx.textAlign = 'center'; ctx.fillStyle = GRN; ctx.fillText('SESSION CARD', W / 2 + 3, 250); });
+  step(54.4, () => { ctx.font = '700 24px Poppins'; ctx.letterSpacing = '7px'; ctx.textAlign = 'center'; ctx.fillStyle = GRN; ctx.fillText(TX.card, W / 2 + 3, 250); });
   step(54.5, () => { ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 16; titleWithDot(D.outro.title, W / 2, 340, 72, GRN); });
   step(54.7, () => {
     const pills = D.outro.pills;
@@ -675,9 +678,9 @@ function drawOutro(t) {
   step(57.3, () => {
     ctx.font = '700 56px Poppins'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.letterSpacing = '0.5px';
     ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 14;
-    const a1 = 'SAVE', b1 = ' THIS FOR YOUR', w1 = ctx.measureText(a1).width, w2 = ctx.measureText(b1).width, sx = W / 2 - (w1 + w2) / 2;
+    const a1 = TX.save, b1 = TX.save2, w1 = ctx.measureText(a1).width, w2 = ctx.measureText(b1).width, sx = W / 2 - (w1 + w2) / 2;
     ctx.textAlign = 'left'; ctx.fillStyle = C.yellow; ctx.fillText(a1, sx, 1250); ctx.fillStyle = '#fff'; ctx.fillText(b1, sx + w1, 1250);
-    ctx.textAlign = 'center'; ctx.fillText('NEXT SESSION.', W / 2, 1318);
+    ctx.textAlign = 'center'; ctx.fillText(TX.save3, W / 2, 1318);
   });
   step(57.8, () => {
     const txt = 'More drills: Small Sided Games Practice app';
@@ -773,7 +776,8 @@ window.renderFrame = function (f) {
   setPlayers(f, t);
   const [bx, by, bz] = BALL[f]; ball.position.set(bx, by + BR - 0.16, bz); ball.quaternion.copy(BALLQ[f]);
   const cp = D.cones ? D.cones(t) : []; cones.forEach((c, i) => { c.visible = i < cp.length; if (i < cp.length) c.position.set(cp[i][0], 0.17, cp[i][1]); });
-  const [tx, tz, d, el, az] = window.camOverride || camAt(t);
+  let [tx, tz, d, el, az] = window.camOverride || camAt(t);
+  if (!window.camOverride && D.camElev) { el = Math.min(80, el + D.camElev); d *= D.camDist || 1; }
   const e = el * Math.PI / 180, a = (az + Math.sin(t * 0.33) * 2.5) * Math.PI / 180;
   const dx = Math.sin(t * 0.7) * 0.25, dz = Math.cos(t * 0.53) * 0.2;
   camera.position.set(tx + dx + Math.sin(a) * Math.cos(e) * d, Math.sin(e) * d, tz + dz + Math.cos(a) * Math.cos(e) * d);
@@ -784,8 +788,9 @@ window.renderFrame = function (f) {
   ctx.globalAlpha = 1; ctx.drawImage(renderer.domElement, 0, 0);
   if (t < 54.8) { dof(0, 560, true); dof(1480, H, false); }
   // top/bottom vignette for legibility
-  const gt = ctx.createLinearGradient(0, 0, 0, 470); gt.addColorStop(0, 'rgba(0,0,0,0.85)'); gt.addColorStop(0.55, 'rgba(0,0,0,0.45)'); gt.addColorStop(1, 'rgba(0,0,0,0)');
+  const gt = ctx.createLinearGradient(0, 0, 0, 470); gt.addColorStop(0, DAY ? 'rgba(10,20,30,0.55)' : 'rgba(0,0,0,0.85)'); gt.addColorStop(0.55, DAY ? 'rgba(10,20,30,0.25)' : 'rgba(0,0,0,0.45)'); gt.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = gt; ctx.fillRect(0, 0, W, 470);
+  if (DAY) { const gc = ctx.createLinearGradient(0, 1130, 0, 1620); gc.addColorStop(0, 'rgba(5,15,10,0)'); gc.addColorStop(0.45, 'rgba(5,15,10,0.32)'); gc.addColorStop(1, 'rgba(5,15,10,0)'); ctx.fillStyle = gc; ctx.fillRect(0, 1130, W, 490); }
   const gb = ctx.createLinearGradient(0, 1150, 0, H); gb.addColorStop(0, 'rgba(4,6,10,0)'); gb.addColorStop(1, 'rgba(4,6,10,0)');
   ctx.fillStyle = gb; ctx.fillRect(0, 1150, W, H - 1150);
   for (const tg of TAGS) drawTag(tg, t, f);
@@ -799,7 +804,7 @@ window.renderFrame = function (f) {
   const fi = 1 - clamp(t / 0.25, 0, 1); if (fi > 0) { ctx.globalAlpha = fi; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
   return out.toDataURL('image/jpeg', 0.93);
 };
-window.sfx = { kicks: PASSES.filter(p => !p.cut && !p.shot).map(p => p.t), goals: PASSES.filter(p => p.shot).map(p => p.tA), point: CNT ? ((PASSES.filter(p => !p.cut && p.t >= CNT.t0 && p.t < CNT.t1)[CNT.n - 1] || {}).tA || 0) : 0, scenes: HEADERS.map(h => h.t0).concat([54.2]) };
-window.META = { id: D.id, title: D.title, vo: D.vo || [], ig: D.ig || {}, duration: DUR };
+{ const sl = v => v * SLOW; window.sfx = { kicks: PASSES.filter(p => !p.cut && !p.shot).map(p => sl(p.t)), goals: PASSES.filter(p => p.shot).map(p => sl(p.tA)), point: CNT ? sl((PASSES.filter(p => !p.cut && p.t >= CNT.t0 && p.t < CNT.t1)[CNT.n - 1] || {}).tA || 0) : 0, scenes: HEADERS.map(h => sl(h.t0)).concat([sl(54.2)]) }; }
+window.META = { id: D.id, title: D.title, vo: D.vo || [], ig: D.ig || {}, duration: DUR * SLOW, frames: NF };
 window.ready = true;
 </script></body></html>

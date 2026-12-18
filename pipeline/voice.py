@@ -55,6 +55,8 @@ def say_edge(text, speed):
 
 
 def say(text, speed):
+    if os.environ.get('TTS_ENGINE') == 'edge':
+        return say_edge(text, speed)
     try:
         return say_kokoro(text, speed)
     except Exception as e:
@@ -63,7 +65,9 @@ def say(text, speed):
 
 
 def main(meta_path, out):
+    global DUR
     meta = json.load(open(meta_path))
+    DUR = float(meta.get('duration', DUR))
     lines = sorted(meta['vo'])
     buf = np.zeros(int(DUR * SR), np.float32)
     for i, (t, text) in enumerate(lines):
