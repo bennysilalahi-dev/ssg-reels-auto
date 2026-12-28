@@ -45,6 +45,16 @@ def say_kokoro(text, speed):
 
 
 def say_edge(text, speed):
+    import time
+    for k in range(5):                          # the free service sometimes drops a connection: retry
+        try:
+            return _say_edge(text, speed)
+        except Exception as e:
+            print(f'  edge-tts retry {k + 1}: {e}', file=sys.stderr); time.sleep(3 + 4 * k)
+    return _say_edge(text, speed)
+
+
+def _say_edge(text, speed):
     import edge_tts
     rate = f'{int(round((speed - 1) * 100)):+d}%'
     with tempfile.TemporaryDirectory() as d:
