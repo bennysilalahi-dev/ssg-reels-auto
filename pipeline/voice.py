@@ -46,11 +46,11 @@ def say_kokoro(text, speed):
 
 def say_edge(text, speed):
     import time
-    for k in range(5):                          # the free service sometimes drops a connection: retry
+    for k in range(8):                          # the free service sometimes drops a connection: retry
         try:
             return _say_edge(text, speed)
         except Exception as e:
-            print(f'  edge-tts retry {k + 1}: {e}', file=sys.stderr); time.sleep(3 + 4 * k)
+            print(f'  edge-tts retry {k + 1}: {e}', file=sys.stderr); time.sleep(5 + 8 * k)
     return _say_edge(text, speed)
 
 
@@ -64,7 +64,18 @@ def _say_edge(text, speed):
     return trim(y)
 
 
+CACHE = None
 def say(text, speed):
+    if CACHE:
+        import hashlib
+        key = os.path.join(CACHE, hashlib.sha1(f'{text}|{speed:.3f}|{EDGE_VOICE}|{VOICE}'.encode()).hexdigest()[:16] + '.wav')
+        if os.path.exists(key):
+            return sf.read(key, dtype='float32')[0]
+        x = _say(text, speed); sf.write(key, x, SR); return x
+    return _say(text, speed)
+
+
+def _say(text, speed):
     if os.environ.get('TTS_ENGINE') == 'edge':
         return say_edge(text, speed)
     try:
@@ -75,7 +86,8 @@ def say(text, speed):
 
 
 def main(meta_path, out):
-    global DUR
+    global DUR, CACHE
+    CACHE = os.path.join(os.path.dirname(os.path.abspath(out)), 'lines'); os.makedirs(CACHE, exist_ok=True)
     meta = json.load(open(meta_path))
     DUR = float(meta.get('duration', DUR))
     lines = sorted(meta['vo'])
