@@ -264,17 +264,19 @@ function canvasTex(cv) { const t = new THREE.CanvasTexture(cv); t.colorSpace = T
   far.rotation.x = -Math.PI / 2; far.position.y = -0.02; scene.add(far);
 }
 // ---- goals at both ends of an 'ssg' pitch
-for (const sz of ((D.pitch && D.pitch.goals) ? [-1, 1] : [])) {
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
-  const gz = (D.pitch.l / 2) * sz, hw = D.pitch.goalHalfWidth || 3.66, gh = D.pitch.goalHeight || 2.44, dp = 1.8 * sz;
-  for (const sx of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, gh, 10), mat); p.position.set(sx * hw, gh / 2, gz); p.castShadow = true; scene.add(p); }
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2 * hw, 10), mat); bar.rotation.z = Math.PI / 2; bar.position.set(0, gh, gz); bar.castShadow = true; scene.add(bar);
+const GOALS = (D.pitch && D.pitch.goalList) ? D.pitch.goalList : ((D.pitch && D.pitch.goals) ? [-1, 1].map(sz => ({ x: 0, z: (D.pitch.l / 2) * sz, sz })) : []);
+for (const G of GOALS) {
+  const sz = G.sz, mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
+  const gz = G.z, hw = G.hw || D.pitch.goalHalfWidth || 3.66, gh = G.gh || D.pitch.goalHeight || 2.44, dp = (G.dp || 1.8) * sz;
+  const gg = new THREE.Group(); gg.position.x = G.x || 0; scene.add(gg);
+  for (const sx of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, gh, 10), mat); p.position.set(sx * hw, gh / 2, gz); p.castShadow = true; gg.add(p); }
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2 * hw, 10), mat); bar.rotation.z = Math.PI / 2; bar.position.set(0, gh, gz); bar.castShadow = true; gg.add(bar);
   const nc = document.createElement('canvas'); nc.width = nc.height = 256; const ng = nc.getContext('2d');
   ng.strokeStyle = 'rgba(255,255,255,0.6)'; ng.lineWidth = 2; for (let i = 0; i <= 256; i += 16) { ng.beginPath(); ng.moveTo(i, 0); ng.lineTo(i, 256); ng.stroke(); ng.beginPath(); ng.moveTo(0, i); ng.lineTo(256, i); ng.stroke(); }
   const nm = new THREE.MeshBasicMaterial({ map: canvasTex(nc), transparent: true, side: THREE.DoubleSide, depthWrite: false });
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(2 * hw, gh), nm); back.position.set(0, gh / 2, gz + dp); scene.add(back);
-  const top = new THREE.Mesh(new THREE.PlaneGeometry(2 * hw, 1.8), nm); top.rotation.x = -Math.PI / 2; top.position.set(0, gh, gz + dp / 2); scene.add(top);
-  for (const sx of [-1, 1]) { const sd = new THREE.Mesh(new THREE.PlaneGeometry(1.8, gh), nm); sd.rotation.y = Math.PI / 2; sd.position.set(sx * hw, gh / 2, gz + dp / 2); scene.add(sd); }
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(2 * hw, gh), nm); back.position.set(0, gh / 2, gz + dp); gg.add(back);
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(2 * hw, Math.abs(dp)), nm); top.rotation.x = -Math.PI / 2; top.position.set(0, gh, gz + dp / 2); gg.add(top);
+  for (const sx of [-1, 1]) { const sd = new THREE.Mesh(new THREE.PlaneGeometry(Math.abs(dp), gh), nm); sd.rotation.y = Math.PI / 2; sd.position.set(sx * hw, gh / 2, gz + dp / 2); gg.add(sd); }
 }
 // ---- night stadium: perimeter wall, ad boards and stands on all sides
 {
