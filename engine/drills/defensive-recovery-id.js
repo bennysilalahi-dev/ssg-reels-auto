@@ -147,7 +147,7 @@ export default function (E) {
   }
 
   const TAGS = [
-    { t0: 1.0, t1: 2.8, text: 'LARI PULANG!', at: 'O1', style: 'ybg' },
+    { t0: 1.0, t1: 2.8, text: 'TRANSISI BERTAHAN!', at: 'O1', style: 'ybg' },
     { t0: 3.9, t1: 4.5, text: 'REBUT!', at: 'O1', style: 'g' },
     { t0: 5.0, t1: 7.6, text: 'AREA SERANG', at: [0, -4], style: 'ybg', ground: 1, big: 1 },
     { t0: 5.2, t1: 7.6, text: 'KIPER', at: 'GK', style: 'd' },
@@ -175,54 +175,54 @@ export default function (E) {
     { t0: 51.0, t1: 54.0, text: 'MULAI LEBIH JAUH', at: [0, 17.6], style: 'o', ground: 1 },
   ];
   const HEADERS = [
-    { t0: 0, t1: 4.6, hook: ['Transisi bertahan:', 'lari pulang secepatnya'] },
+    { t0: 0, t1: 4.6, hook: ['Bola hilang?', 'Transisi bertahan secepatnya'] },
     { t0: 4.6, t1: 12.9, label: 'LANGKAH 1', title: 'Persiapan', seg: [4, 0] },
     { t0: 12.9, t1: 18.4, label: 'LEVEL 1', title: 'Pulih 3v2', seg: [4, 1] },
     { t0: 18.4, t1: 24.0, label: 'LEVEL 2', title: 'Pulih 3v3', seg: [4, 2] },
     { t0: 24.0, t1: 28.5, label: 'POIN KUNCI 1', title: 'Reaksi Cepat', seg: [6, 0] },
     { t0: 28.5, t1: 33.0, label: 'POIN KUNCI 2', title: 'Lari ke Sisi Gawang', seg: [6, 1] },
     { t0: 33.0, t1: 37.5, label: 'POIN KUNCI 3', title: 'Lindungi Tengah', seg: [6, 2] },
-    { t0: 37.5, t1: 42.0, label: 'POIN KUNCI 4', title: 'Tunda, Jangan Terjun', seg: [6, 3] },
+    { t0: 37.5, t1: 42.0, label: 'POIN KUNCI 4', title: 'Recovery Defensive', seg: [6, 3] },
     { t0: 42.0, t1: 46.5, label: 'POIN KUNCI 5', title: 'Bicara & Tandai', seg: [6, 4] },
     { t0: 46.5, t1: 50.5, label: 'POIN KUNCI 6', title: 'Rebut, Serang Balik', seg: [6, 5] },
     { t0: 50.5, t1: 54.3, label: 'PROGRESI', title: 'Tambah Tantangan', seg: [4, 3] },
   ];
   const CAPS = [
     [0.2, 2.3, 'BOLA HILANG, TIMMU *TERLAMBAT* PULANG?'],
-    [2.3, 4.5, 'LATIH TRANSISI BERTAHAN: *LARI* *PULANG.*'],
+    [2.3, 4.5, 'LATIH *TRANSISI* *BERTAHAN* (TRANSITION DEFENSIVE).'],
     [4.9, 7.5, 'AREA [30×32] M, 1 GAWANG DAN KIPER.'],
     [7.5, 10.0, '2 [GAWANG] [MINI] DI GARIS TENGAH.'],
     [10.0, 12.8, 'BEK *ORANYE* MULAI DI BELAKANG GARIS.'],
-    [13.0, 15.6, 'PELATIH OPER KE 3 PENYERANG. 2 BEK LARI PULANG.'],
+    [13.0, 15.6, 'PELATIH OPER KE 3 PENYERANG. 2 BEK TRANSISI BERTAHAN.'],
     [15.7, 18.3, 'PENYERANG MENCOBA MENCETAK GOL.'],
     [18.5, 21.0, 'BEK KETIGA MASUK SEDIKIT TERLAMBAT. JADI *3V3.*'],
     [21.1, 23.95, 'BEK MEREBUT? GOL DI [GAWANG] [MINI] = +1.'],
     [24.2, 28.45, 'BOLA HILANG? *LANGSUNG* LARI, JANGAN JALAN.'],
     [28.6, 32.95, 'LARI KE *SISI* *GAWANG,* BUKAN KE ARAH BOLA.'],
     [33.1, 37.45, 'TUTUP [TENGAH] DULU, BARU KEJAR BOLA.'],
-    [37.6, 41.95, 'PEMAIN TERDEKAT *TUNDA.* JANGAN TERJUN.'],
+    [37.6, 41.95, 'PEMAIN TERDEKAT *TUNDA,* LALU RECOVERY DEFENSIVE.'],
     [42.1, 46.45, 'BICARA. TANDAI PENYERANG YANG LARI.'],
     [46.6, 50.45, 'REBUT BOLA, SERANG [GAWANG] [MINI.]'],
     [50.6, 54.2, 'TERLALU MUDAH? BEK MULAI LEBIH *JAUH.*'],
   ];
   const outro = { title: 'Transisi Bertahan', pills: ['3V3 + KIPER', '30 × 32 M', '6 × 3 MENIT'],
-    items: ['Bola hilang? Langsung lari', 'Lari ke sisi gawang', 'Lindungi tengah dulu', 'Terdekat tunda, jangan terjun', 'Bicara & tandai pelari', 'Rebut, serang gawang mini'] };
+    items: ['Bola hilang? Langsung lari', 'Lari ke sisi gawang', 'Lindungi tengah dulu', 'Tunda, recovery defensive', 'Bicara & tandai pelari', 'Rebut, serang gawang mini'] };
 
   const SL = 1.3;
   const vo = [
     [0.2, 'Bola hilang, tapi timmu terlambat pulang?'],
-    [2.4, 'Latih transisi bertahan: lari pulang secepatnya.'],
+    [2.4, 'Latih transisi bertahan, atau transition defensive.'],
     [4.9, 'Area tiga puluh kali tiga puluh dua meter, satu gawang dan kiper.'],
     [7.6, 'Dua gawang mini di garis tengah.'],
     [10.0, 'Bek oranye mulai di belakang garis itu.'],
-    [13.0, 'Pelatih mengoper ke tiga penyerang. Dua bek harus lari pulang.'],
+    [13.0, 'Pelatih mengoper ke tiga penyerang. Dua bek langsung transisi bertahan.'],
     [15.9, 'Penyerang mencoba mencetak gol.'],
     [18.5, 'Level dua: bek ketiga masuk sedikit terlambat. Tiga lawan tiga.'],
     [21.4, 'Bek merebut bola? Cetak gol di gawang mini, satu poin.'],
     [24.2, 'Poin pertama. Bola hilang? Langsung lari, jangan jalan.'],
     [28.6, 'Poin kedua. Lari ke sisi gawang, bukan ke arah bola.'],
     [33.1, 'Poin ketiga. Tutup area tengah dulu, baru kejar bola.'],
-    [37.6, 'Poin keempat. Pemain terdekat menunda, jangan terjun.'],
+    [37.6, 'Poin keempat. Pemain terdekat menunda, lalu recovery defensive.'],
     [42.1, 'Poin kelima. Saling bicara, dan tandai penyerang yang lari.'],
     [46.6, 'Poin keenam. Rebut bola, langsung serang gawang mini.'],
     [50.6, 'Terlalu mudah? Bek mulai dari posisi lebih jauh.'],
@@ -230,17 +230,17 @@ export default function (E) {
   ].map(([t, x]) => [Math.round(t * SL * 100) / 100, x]);
 
   const ig = {
-    caption: `Transisi Bertahan: latihan lari pulang setelah bola hilang 🔁🛡️
+    caption: `Transisi Bertahan (Transition Defensive): latihan setelah bola hilang 🔁🛡️
 
 Persiapan: area 30×32 m · 1 gawang + kiper · 2 gawang mini di garis tengah · bek mulai di belakang garis · 6 × 3 menit
-Level 1 – 3v2: pelatih oper ke 3 penyerang, 2 bek lari pulang.
+Level 1 – 3v2: pelatih oper ke 3 penyerang, 2 bek langsung transisi bertahan.
 Level 2 – 3v3: bek ketiga masuk sedikit terlambat. Bek merebut bola? Gol di gawang mini = +1.
 
 Poin kunci:
 1️⃣ Bola hilang? Langsung lari, jangan jalan
 2️⃣ Lari ke sisi gawang, bukan ke arah bola
 3️⃣ Tutup area tengah dulu, baru kejar bola
-4️⃣ Pemain terdekat menunda, jangan terjun
+4️⃣ Pemain terdekat menunda, lalu recovery defensive
 5️⃣ Saling bicara, tandai penyerang yang lari
 6️⃣ Rebut bola, langsung serang gawang mini
 
@@ -253,11 +253,11 @@ Progresi: bek mulai dari posisi lebih jauh.
   };
 
   return {
-    id: 'defensive-recovery-id', title: 'Transisi Bertahan: Lari Pulang', pitch, cones, overlay,
+    id: 'defensive-recovery-id', title: 'Transisi Bertahan', pitch, cones, overlay,
     slow: 1.3, look: 'day', camElev: 10, startHolder: 'G1',
     kits: { gry: { shirt: '#a3a9b2', shorts: '#2a2d33', socks: '#2a2d33' }, ora: { shirt: '#ff7a2f', shorts: '#2a2d33', socks: '#2a2d33' } },
     text: { passes: 'UMPAN', point: '+1 POIN', card: 'KARTU SESI', save: 'SIMPAN', save2: ' UNTUK SESI', save3: 'LATIHAN BERIKUTNYA.', more: 'Materi lain: aplikasi Small Sided Games Practice' },
-    boards: ['TRANSISI BERTAHAN', 'SMALL-SIDED GAMES', 'LARI PULANG', 'LATIHAN SEPAK BOLA'],
+    boards: ['TRANSISI BERTAHAN', 'SMALL-SIDED GAMES', 'TRANSITION DEFENSIVE', 'LATIHAN SEPAK BOLA'],
     SNAP, KF, PASSES, CAM, CUTS, OVR, TEAM, PIDS, FIELD, ATT, BLU, TAGS, HEADERS, CAPS, outro, vo, ig, counter: null,
   };
 }
